@@ -8,7 +8,8 @@ X (x.com) for one phone, made deliberately less fun:
 - a 3-second pause every time X is opened
 - a full-screen check-in every 5 minutes that holds for one minute
 - a weekly summary of minutes used and extra time taken
-- an insight at every check-in, different each time, from usage tracked on the phone only (hour of day, visits, feeds, posts seen, likes and replies, check-in answers); all of them under "See your patterns" in settings
+- an insight at every check-in, different each time, from usage tracked on the phone only (hour of day, visits, feeds, posts seen, likes and replies, check-in answers); all of them, with headline numbers and wins, under "Your stats and patterns" in settings
+- an experiment on the check-in itself: no card, a neutral pattern, a progress card or a cost card, assigned at random; a check-in worked if you tap "I'm done" or leave before the next one. Equal testing for at least 21 days (and 25 measured check-ins per version), then Thompson sampling shows the best one most often. Results under "Experiment: what works best"
 - a small daily allowance for seeing a post in colour: hold a finger on its picture
 - three buttons at the bottom (Home, Following, the first pinned list) replace X's bar and the scrolling tab strip; Search, Notifications and Chat are in the settings screen
 - no Spaces, Grok or Premium upsells

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X Focus
 // @namespace    x-focus
-// @version      2.7.0
+// @version      2.8.0
 // @description  X without video or ads, in greyscale, with a daily time budget and a check-in every 5 minutes.
 // @match        https://x.com/*
 // @match        https://mobile.x.com/*
@@ -25,7 +25,7 @@
   if (window.__xFocusOn) return;
   window.__xFocusOn = true;
 
-  var VERSION = '2.7.0';
+  var VERSION = '2.8.0';
 
   // Present only inside the X Focus Android app.
   var NATIVE = null;
@@ -160,6 +160,16 @@
     '.split i{display:block;min-width:3px}',
     '.legend{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12px;color:#a8a8a8;font-variant-numeric:tabular-nums}',
     '.legend b{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:5px}',
+    '.tiles{display:grid;grid-template-columns:1fr 1fr;gap:8px;width:100%}',
+    '.tile{background:#0f0f0f;border:1px solid #2c2c2c;border-radius:12px;padding:12px 12px 10px;text-align:left;' +
+      'display:flex;flex-direction:column;gap:4px;min-width:0}',
+    '.tv{font-size:24px;font-weight:900;line-height:1.05;font-variant-numeric:tabular-nums;color:#fff;overflow-wrap:anywhere}',
+    '.tile.good .tv{color:#30d158}',
+    '.tl{font-size:12px;line-height:1.3;color:#9a9a9a}',
+    '.rate{position:relative;height:10px;background:#262626;border-radius:5px;margin:2px 0}',
+    '.rate .ci{position:absolute;top:0;bottom:0;background:rgba(74,163,255,.45);border-radius:5px}',
+    '.rate .pt{position:absolute;top:-3px;width:4px;height:16px;margin-left:-2px;background:#fff;border-radius:2px}',
+    '.card .k.lead{color:#30d158}',
     '.today{font-size:12px;line-height:1.4;color:#8a8a8a;margin:0;font-variant-numeric:tabular-nums}',
     '.cap{font-size:24px;font-weight:900;letter-spacing:.1em;text-transform:uppercase;line-height:1.1}',
     '.cap.small{font-size:13px;letter-spacing:.14em;margin-top:8px}',
@@ -443,7 +453,7 @@
     if (!d.ci || typeof d.ci !== 'object') d.ci = { done: 0, go: 0 };
     if (!d.act || typeof d.act !== 'object') d.act = {};
     if (!Array.isArray(d.ext)) d.ext = [];
-    ['opens', 'notNow', 'seen', 'peek'].forEach(function (k) { if (typeof d[k] !== 'number') d[k] = 0; });
+    ['opens', 'notNow', 'seen', 'peek', 'appOpens'].forEach(function (k) { if (typeof d[k] !== 'number') d[k] = 0; });
     ['lock', 'first', 'last'].forEach(function (k) { if (typeof d[k] !== 'number') d[k] = -1; });
     return d;
   }
@@ -474,6 +484,7 @@
     d.last = min;
     if (!sess || sess.day !== key || !d.s[sess.i]) startSession(key, d, min);
     d.s[sess.i][1] += step;
+    trackPending(step);
     stats.lastSeen = Date.now();
     stats.lastDay = key;
     if (++statsDirty >= 5) saveStats();
@@ -487,6 +498,7 @@
       return;
     }
     d.opens++;
+    resolvePending(true);
     if (d.s.length < 80) d.s.push([min, 0, 0]);
     sess = { day: key, i: d.s.length - 1 };
   }
@@ -615,8 +627,12 @@
   function buildInsights() {
     var out = [], today = state.day, T = sday(today), now = nowMin();
     var W = keysRange(6, 0), PW = keysRange(13, 7), wk = agg(W), pw = agg(PW);
-    function add(id, score, head, sub, vis) {
-      out.push({ id: id, score: score, j: Math.random() * 12, head: head, sub: sub || '', vis: vis || null });
+    // tone: 'win' (going well), 'cost' (what it costs) or 'mirror' (neutral). Used by the experiment.
+    var TONES = { year: 'cost', projection: 'cost', longnow: 'cost', late: 'cost', quick: 'cost', opens: 'cost', volume: 'cost',
+      limit: 'cost', extra: 'cost', costtoday: 'cost', streak: 'win', notnow: 'win', 'break': 'win' };
+    function add(id, score, head, sub, vis, tone) {
+      out.push({ id: id, score: score, j: Math.random() * 12, head: head, sub: sub || '', vis: vis || null,
+        tone: tone || TONES[id] || 'mirror' });
     }
     var cur = sess && sess.day === today ? T.s[sess.i] : null;
     var wkTab = sum(Object.keys(wk.tab).map(function (k) { return wk.tab[k]; }));
@@ -633,7 +649,8 @@
         : pace < avg * 0.8 ? 'Slower than your usual ' + num(avg) + ' a minute: more reading, less skimming.'
         : 'About your usual pace of ' + num(avg) + ' a minute.';
       add('pace', avg && (pace > avg * 1.25 || pace < avg * 0.8) ? 86 : 72,
-        'This visit: ' + plural(cur[2], 'post') + ' in ' + mins(cur[1]) + ', ' + num(pace) + ' a minute.', sub);
+        'This visit: ' + plural(cur[2], 'post') + ' in ' + mins(cur[1]) + ', ' + num(pace) + ' a minute.', sub, null,
+        !avg ? 'mirror' : pace > avg * 1.25 ? 'cost' : pace < avg * 0.8 ? 'win' : 'mirror');
     }
 
     // Which feed gets the time.
@@ -645,7 +662,7 @@
         : 'This week: For you ' + pf + '%, Following ' + pg + '%, ' + listLabel() + ' ' + pl + '%.';
       add('feeds', pf >= 50 ? 84 : 74, head,
         pf >= 50 ? 'Following and ' + listLabel() + ' together got ' + (pg + pl) + '%.' : 'Everything else (posts, notifications, search, chat, profiles): ' + po + '%.',
-        { type: 'split', parts: parts });
+        { type: 'split', parts: parts }, pf >= 50 ? 'cost' : pg + pl >= 50 ? 'win' : 'mirror');
     }
 
     // Peak hour of the week.
@@ -715,7 +732,8 @@
     if (ct >= 4) {
       var rate = pct(wk.done, ct), prevT = pw.done + pw.go;
       add('checkins', rate < 20 ? 70 : 58, 'At check-ins this week you chose “I’m done” ' + wk.done + ' of ' + ct + ' times.',
-        prevT >= 4 ? rate + '% this week, ' + pct(pw.done, prevT) + '% the week before.' : rate + '%. Every “Keep going” is a choice to stay.');
+        prevT >= 4 ? rate + '% this week, ' + pct(pw.done, prevT) + '% the week before.' : rate + '%. Every “Keep going” is a choice to stay.',
+        null, rate >= 25 ? 'win' : 'mirror');
     }
 
     // Week against the week before.
@@ -727,7 +745,13 @@
         var ch = Math.round((a7 / b7 - 1) * 100);
         add('trend', 66 + Math.min(15, Math.abs(ch) / 2), 'Last 7 days: ' + mins(a7) + ', ' +
           (Math.abs(ch) < 3 ? 'about the same as the 7 days before.' : Math.abs(ch) + '% ' + (ch < 0 ? 'less' : 'more') + ' than the 7 days before.'),
-          'The week before: ' + mins(b7) + '.', { type: 'days', days: lastWeek.map(function (k) { return { label: 'SMTWTFS'.charAt(dateOf(k).getDay()), sec: totalOf(k), x: extOf(k) }; }) });
+          'The week before: ' + mins(b7) + '.', { type: 'days', days: lastWeek.map(function (k) { return { label: 'SMTWTFS'.charAt(dateOf(k).getDay()), sec: totalOf(k), x: extOf(k) }; }) },
+          ch <= -3 ? 'win' : ch >= 3 ? 'cost' : 'mirror');
+        var saved = (b7 - a7) * 365 / 7 / 3600;
+        if (ch <= -10 && saved >= 5) {
+          add('yearsaved', 68, 'Keep last week\u2019s pace and you win back about ' + Math.round(saved) + ' hours over a year.',
+            'Compared with the week before it.', null, 'win');
+        }
       }
     }
 
@@ -758,7 +782,8 @@
     if (T.seen >= 25) {
       var likes = T.act.like || 0, talk = (T.act.post || 0), acts = likes + talk + (T.act.rt || 0) + (T.act.bm || 0) + (T.act.follow || 0);
       add('engage', acts === 0 && T.seen >= 80 ? 80 : 62, 'Today: ' + plural(T.seen, 'post') + ' seen, ' + plural(likes, 'like') + ', ' + plural(talk, 'post or reply', 'posts or replies') + ' sent.',
-        acts === 0 ? 'All watching, no taking part.' : 'One action for every ' + Math.round(T.seen / acts) + ' posts you scroll past.');
+        acts === 0 ? 'All watching, no taking part.' : 'One action for every ' + Math.round(T.seen / acts) + ' posts you scroll past.',
+        null, acts === 0 ? 'cost' : talk > 0 ? 'win' : 'mirror');
     }
 
     // Day of the week.
@@ -793,7 +818,8 @@
       var diff = state.usedSec - usual;
       if ((usual >= 300 || state.usedSec >= 300) && Math.abs(diff) >= 300) {
         add('pacing', 82, 'By ' + clock(now) + ' you usually have ' + mins(usual) + ' used. Today: ' + mins(state.usedSec) + '.',
-          diff > 0 ? mins(diff) + ' ahead of your usual day.' : mins(-diff) + ' behind your usual day. A good day so far.');
+          diff > 0 ? mins(diff) + ' ahead of your usual day.' : mins(-diff) + ' behind your usual day. A good day so far.',
+          null, diff > 0 ? 'cost' : 'win');
       }
     }
 
@@ -852,6 +878,64 @@
       add('todayhours', 40, 'Today’s busiest hour so far: ' + hourName(tp) + ' to ' + hourName((tp + 1) % 24) + ', with ' + mins(T.h[tp]) + '.', '', { type: 'hours', values: T.h, peak: tp });
     }
 
+    // ---- Progress: what is going well ----
+    var lim = state.limitMin * 60;
+    if (lim && remainingSec() > 60) {
+      var usedPct = pct(state.usedSec, budgetSec());
+      if (now >= 1080 && usedPct <= 50) {
+        add('leftover', 74, 'It\u2019s ' + clock(now) + ' and you\u2019ve used only ' + usedPct + '% of today\u2019s limit.', mins(remainingSec()) + ' still unused.', null, 'win');
+      } else {
+        add('leftover', 28, mins(remainingSec()) + ' of today\u2019s ' + state.limitMin + ' minutes are still unused.', 'Every minute you leave is time back.', null, 'win');
+      }
+    }
+    var past7 = keysRange(7, 1).filter(hadData);
+    if (lim && past7.length >= 2) {
+      var under = past7.filter(function (k) { return totalOf(k) < lim && extOf(k) === 0; }).length;
+      if (under >= 1) {
+        add('underdays', 50 + under * 4, 'You stayed within your limit on ' + under + ' of the last ' + past7.length + ' days.',
+          under === past7.length ? 'Every single one.' : 'Without taking extra time.', null, 'win');
+      }
+    }
+    if (wk.done >= 1) {
+      add('donecount', 55 + Math.min(wk.done, 10) * 2, 'You\u2019ve tapped \u201cI\u2019m done\u201d ' + plural(wk.done, 'time') + ' this week.',
+        'Each one ended a visit early.', null, 'win');
+    }
+    var tracked = Object.keys(stats.days).concat(Object.keys(state.hist)).filter(function (k) { return /^\d{4}-\d\d-\d\d$/.test(k); }).sort();
+    var firstTracked = tracked[0] || today;
+    var withUse = keysRange(60, 1).filter(function (k) { return totalOf(k) > 0; });
+    if (withUse.length >= 14) {
+      var fwAvg = sum(withUse.slice(0, 7).map(totalOf)) / 7, lwAvg = sum(keysRange(7, 1).map(totalOf)) / 7;
+      if (fwAvg > 0 && lwAvg <= fwAvg * 0.9) {
+        add('firstweek', 80, 'You\u2019re on X ' + Math.round((1 - lwAvg / fwAvg) * 100) + '% less than in your first week with X Focus.',
+          mins(fwAvg - lwAvg) + ' a day less: about ' + Math.round((fwAvg - lwAvg) * 365 / 3600) + ' hours a year back.', null, 'win');
+      }
+    }
+    var zero = keysRange(7, 1).filter(function (k) { return k > firstTracked && totalOf(k) < 60; });
+    if (zero.length) {
+      add('zeroday', 78, 'You didn\u2019t use X on ' + DAYNAMES[dateOf(zero[zero.length - 1]).getDay()] + '.', 'A whole day without it.', null, 'win');
+    } else if (past7.length >= 3) {
+      var light = past7.slice().sort(function (a, b) { return totalOf(a) - totalOf(b); })[0];
+      add('bestday', 50, 'Your lightest day this week: ' + DAYNAMES[dateOf(light).getDay()] + ', just ' + mins(totalOf(light)) + '.',
+        'Proof it can be done.', null, 'win');
+    }
+    function lateOf(k) { var dh = sday(k).h; return dh[23] + dh[0] + dh[1] + dh[2] + dh[3] + dh[4]; }
+    if (keysRange(21, 1).some(function (k) { return hasDay(k) && lateOf(k) >= 60; })) {
+      var calm = 0;
+      for (i = 1; i <= 21; i++) {
+        var kk = keyAgo(i);
+        if (kk < firstTracked || (hasDay(kk) && lateOf(kk) >= 60)) break;
+        calm++;
+      }
+      if (calm >= 2) add('nolate', 60 + Math.min(calm, 10) * 3, plural(calm, 'night') + ' in a row without X after 11 pm.', 'The evenings are yours again.', null, 'win');
+    }
+    if ((T.act.post || 0) >= 1) {
+      add('tookpart', 45, 'You took part today: ' + plural(T.act.post, 'post or reply', 'posts or replies') + ' sent.', 'Using X, not just scrolling it.', null, 'win');
+    }
+    if (state.usedSec >= 60 && lim) {
+      add('costtoday', 20, 'Today so far: ' + mins(state.usedSec) + ', ' + pct(state.usedSec, lim) + '% of your limit.',
+        plural(Math.max(1, T.appOpens || T.opens), 'open') + ', ' + plural(T.seen, 'post') + ' scrolled past.', null, 'cost');
+    }
+
     if (T.peek >= 1) {
       add('colour', 25, 'Colour used ' + plural(T.peek, 'time') + ' today: ' + mins(state.colorUsedSec) + ' of ' + state.colorMin + ' min.');
     }
@@ -865,8 +949,12 @@
   }
 
   // A new insight each time: the best one not yet shown today, never the same twice in a row.
-  function pickInsight() {
+  function pickInsight(tone) {
     var all = buildInsights();
+    if (tone) {
+      var same = all.filter(function (x) { return x.tone === tone; });
+      if (same.length) all = same;
+    }
     var shown = stats.shown[state.day] = Array.isArray(stats.shown[state.day]) ? stats.shown[state.day] : [];
     var pool = all.filter(function (x) { return shown.indexOf(x.id) < 0 && x.id !== stats.lastId; });
     if (pool.length) {
@@ -936,16 +1024,278 @@
 
   function todayLine() {
     var T = sday(state.day);
-    return h('p', { class: 'today', text: 'Today: ' + plural(Math.max(1, T.opens), 'visit') + ' · ' + plural(T.seen, 'post') +
+    return h('p', { class: 'today', text: 'Opened ' + Math.max(1, T.appOpens || T.opens) + '\u00d7 today · ' + plural(T.seen, 'post') +
       ' seen · ' + plural(T.act.like || 0, 'like') + ' · ' + plural(T.act.post || 0, 'post or reply', 'posts or replies') + ' sent' });
   }
 
   function buildInsightsScreen() {
     var all = buildInsights().sort(function (a, b) { return b.score - a.score; });
-    return [h('div', { class: 'cap', text: 'Your patterns' }),
-      h('p', { class: 'note', text: 'Worked out on this phone from how you use X. Nothing leaves it.' }),
+    return [h('div', { class: 'cap', text: 'Your stats and patterns' }),
+      h('p', { class: 'note', text: 'Worked out on this phone from how you use X. Nothing leaves it.' })]
+      .concat(metricsView())
+      .concat([h('div', { class: 'cap small', text: 'Patterns' }),
       h('div', { class: 'cards' }, all.map(function (x) { return insightCard(x, ''); })),
-      h('button', { class: 'btn', type: 'button', text: 'Back', onclick: function () { show('settings'); } })];
+      h('button', { class: 'btn', type: 'button', text: 'Back', onclick: function () { show('settings'); } })]);
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Experiment: which kind of check-in card helps most                  */
+  /* ------------------------------------------------------------------ */
+
+  // Each check-in gets one of these at random. A check-in "worked" when you tap
+  // "I'm done", or leave X before the next check-in. After the test period the
+  // best one is shown most often (Thompson sampling), the others now and then.
+  var ARMS = [
+    { id: 'plain', name: 'No card', desc: 'Just the check-in.' },
+    { id: 'mirror', name: 'Patterns', desc: 'A neutral fact about how you use X.', tone: 'mirror' },
+    { id: 'wins', name: 'Progress', desc: 'Something you are doing well.', tone: 'win' },
+    { id: 'cost', name: 'Cost', desc: 'What the scrolling is costing you.', tone: 'cost' }
+  ];
+  var TEST_DAYS = 21, MIN_PER_ARM = 25, ENOUGH_PER_ARM = 60;
+  var pendingRef = null;
+
+  var INSIGHT_NAMES = {
+    pace: 'Pace of this visit', feeds: 'Feed split', peak: 'Heaviest hour', late: 'Late nights', morning: 'First look of the day',
+    opens: 'Opens today', quick: 'Quick returns', 'break': 'Longest break', longnow: 'Longest visit, now', longest: 'Longest visit',
+    checkins: 'Check-in answers', trend: 'Week against the week before', streak: 'Days without extra time', limit: 'When the limit runs out',
+    extra: 'Extra time', engage: 'Watching or taking part', weekday: 'Heaviest weekday', pacing: 'Today against a usual day',
+    projection: 'Where today is heading', year: 'The year at this rate', notnow: 'Turned back at the door', outside: 'Outside the feeds',
+    notifs: 'Notifications', volume: 'Posts scrolled past', todayhours: 'Today’s busiest hour', colour: 'Colour used',
+    today: 'Today so far', learning: 'Getting started', leftover: 'Minutes still unused', underdays: 'Days within the limit',
+    donecount: '“I’m done” taps', firstweek: 'Against your first week', bestday: 'Lightest day', zeroday: 'A day without X',
+    nolate: 'Nights without X', yearsaved: 'Hours won back', tookpart: 'Taking part', costtoday: 'Today so far, against the limit'
+  };
+
+  function exp() {
+    var e = stats.exp;
+    if (!e || typeof e !== 'object' || !Array.isArray(e.trials)) e = stats.exp = { v: 1, start: state.day, queue: [], trials: [], pending: -1, seq: 0 };
+    if (!Array.isArray(e.queue)) e.queue = [];
+    if (typeof e.pending !== 'number') e.pending = -1;
+    if (typeof e.seq !== 'number') e.seq = e.trials.length;
+    if (!e.start || !/^\d{4}-\d\d-\d\d$/.test(e.start)) e.start = state.day;
+    return e;
+  }
+  function armById(id) {
+    for (var i = 0; i < ARMS.length; i++) if (ARMS[i].id === id) return ARMS[i];
+    return ARMS[0];
+  }
+  function daysSince(key) { return Math.max(0, Math.round((dateOf(state.day) - dateOf(key)) / 86400000)); }
+
+  function armResults() {
+    var trials = exp().trials;
+    return ARMS.map(function (a) {
+      var done = trials.filter(function (x) { return x.arm === a.id && typeof x.stop === 'boolean'; });
+      var stops = done.filter(function (x) { return x.stop; }).length;
+      var goes = done.filter(function (x) { return x.ans === 'go'; });
+      return { arm: a, n: done.length, stops: stops, rate: done.length ? stops / done.length : 0,
+        after: goes.length ? sum(goes.map(function (x) { return x.after || 0; })) / goes.length : -1 };
+    });
+  }
+  function expPhase(res) {
+    var minN = Math.min.apply(null, (res || armResults()).map(function (r) { return r.n; }));
+    return (daysSince(exp().start) >= TEST_DAYS && minN >= MIN_PER_ARM) || minN >= ENOUGH_PER_ARM ? 'focus' : 'test';
+  }
+
+  function randn() {
+    var u = 0, v = 0;
+    while (!u) u = Math.random();
+    while (!v) v = Math.random();
+    return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+  }
+  function randGamma(k) {
+    if (k < 1) return randGamma(k + 1) * Math.pow(Math.random(), 1 / k);
+    var d = k - 1 / 3, c = 1 / Math.sqrt(9 * d);
+    for (;;) {
+      var x, v;
+      do { x = randn(); v = 1 + c * x; } while (v <= 0);
+      v = v * v * v;
+      var u = Math.random();
+      if (u < 1 - 0.0331 * x * x * x * x || Math.log(u) < 0.5 * x * x + d * (1 - v + Math.log(v))) return d * v;
+    }
+  }
+  function randBeta(a, b) { var x = randGamma(a), y = randGamma(b); return x / (x + y); }
+  function drawBest(res) {
+    var best = 0, bv = -1;
+    res.forEach(function (r, i) {
+      var v = randBeta(1 + r.stops, 1 + r.n - r.stops);
+      if (v > bv) { bv = v; best = i; }
+    });
+    return best;
+  }
+  function chanceBest(res, draws) {
+    var wins = res.map(function () { return 0; });
+    for (var i = 0; i < draws; i++) wins[drawBest(res)]++;
+    return wins.map(function (w) { return w / draws; });
+  }
+  function wilson(s, n) {
+    if (!n) return [0, 1];
+    var z = 1.645, p = s / n, d = 1 + z * z / n, c = p + z * z / (2 * n), m = z * Math.sqrt(p * (1 - p) / n + z * z / (4 * n * n));
+    return [Math.max(0, (c - m) / d), Math.min(1, (c + m) / d)];
+  }
+
+  function nextArm() {
+    var e = exp(), res = armResults();
+    if (expPhase(res) === 'focus') return ARMS[drawBest(res)].id;
+    if (!e.queue.length) {
+      e.queue = ARMS.map(function (a) { return a.id; });
+      for (var i = e.queue.length - 1; i > 0; i--) {
+        var j = Math.floor(Math.random() * (i + 1)), t = e.queue[i];
+        e.queue[i] = e.queue[j];
+        e.queue[j] = t;
+      }
+    }
+    return e.queue.shift();
+  }
+
+  function trialBy(n) {
+    var t = exp().trials;
+    for (var i = t.length - 1; i >= 0; i--) if (t[i].n === n) return t[i];
+    return null;
+  }
+  // The open question from the last "Keep going": settled by leaving (worked)
+  // or by reaching the next check-in or the limit (did not).
+  function resolvePending(stopped) {
+    var e = exp();
+    if (e.pending < 0) return;
+    var t = pendingRef || trialBy(e.pending);
+    e.pending = -1;
+    pendingRef = null;
+    if (t && typeof t.stop !== 'boolean') t.stop = stopped;
+    saveStats();
+  }
+  function trackPending(step) {
+    var e = stats.exp;
+    if (!e || typeof e.pending !== 'number' || e.pending < 0) return;
+    var t = pendingRef || (pendingRef = trialBy(e.pending));
+    if (t) t.after = (t.after || 0) + step;
+  }
+
+  // One check-in in the experiment. Showing the same check-in again (after a
+  // reload) keeps its arm and does not count twice.
+  function checkinTrial(cp) {
+    var e = exp();
+    if (e.last && e.last.d === state.day && e.last.cp === cp) {
+      var again = trialBy(e.last.n);
+      if (again) return again;
+    }
+    resolvePending(false);
+    var arm = nextArm();
+    var t = { n: ++e.seq, d: state.day, m: Math.floor(nowMin()), arm: arm, id: '', s: sess ? sess.i : -1, ans: '', stop: null, after: 0 };
+    e.trials.push(t);
+    if (e.trials.length > 1500) e.trials.splice(0, e.trials.length - 1500);
+    e.last = { d: state.day, cp: cp, n: t.n };
+    saveStats();
+    return t;
+  }
+  function answerTrial(t, ans) {
+    if (!t || t.ans) return;
+    // Away from X while the check-in was up, then back: that counts as stopping.
+    var left = !sess || sess.i !== t.s || sess.day !== t.d;
+    t.ans = left ? 'left' : ans;
+    if (ans === 'done' || left) t.stop = true;
+    else { exp().pending = t.n; pendingRef = t; }
+    saveStats();
+  }
+
+  function buildExperiment() {
+    var res = armResults(), e = exp(), phase = expPhase(res), chance = chanceBest(res, 3000);
+    var total = sum(res.map(function (r) { return r.n; }));
+    var lead = -1;
+    chance.forEach(function (c, i) { if (lead < 0 || c > chance[lead]) lead = i; });
+    var kids = [h('div', { class: 'cap', text: 'What works best' }),
+      h('p', { class: 'txt', text: phase === 'test'
+        ? 'Testing all four kinds of check-in equally: day ' + (daysSince(e.start) + 1) + ' of at least ' + TEST_DAYS + '.'
+        : 'Doubling down: ' + ARMS[lead].name + ' is shown most often now. The others still turn up now and then, to keep checking.' }),
+      h('p', { class: 'note', text: total + ' check-ins measured. A check-in worked when you tapped “I’m done” or left X before the next one.' })];
+    var order = res.map(function (r, i) { return i; }).sort(function (a, b) { return chance[b] - chance[a]; });
+    var cards = h('div', { class: 'cards' });
+    order.forEach(function (i) {
+      var r = res[i], ci = wilson(r.stops, r.n);
+      var bar = h('div', { class: 'rate', role: 'img', 'aria-label': 'Worked ' + Math.round(r.rate * 100) + '% of the time' });
+      var band = document.createElement('i');
+      band.className = 'ci';
+      band.style.left = (ci[0] * 100) + '%';
+      band.style.width = ((ci[1] - ci[0]) * 100) + '%';
+      var dot = document.createElement('b');
+      dot.className = 'pt';
+      dot.style.left = (r.rate * 100) + '%';
+      bar.appendChild(band);
+      if (r.n) bar.appendChild(dot);
+      var leading = total >= 20 && i === lead;
+      cards.appendChild(h('div', { class: 'card' }, [
+        h('div', { class: 'k' + (leading ? ' lead' : ''), text: r.arm.name + (leading ? ' · leading' : '') }),
+        h('p', { class: 'hd', text: r.n ? 'Worked ' + Math.round(r.rate * 100) + '% of the time (' + r.stops + ' of ' + r.n + ')' : 'Not measured yet' }),
+        bar,
+        h('p', { class: 'sb', text: r.arm.desc + (r.after >= 0 ? ' After “Keep going”: ' + num(r.after / 60) + ' more minutes on average.' : '') +
+          ' Chance it is the best: ' + Math.round(chance[i] * 100) + '%.' })
+      ]));
+    });
+    kids.push(cards);
+    // Individual cards that have been shown a few times.
+    var byId = {};
+    e.trials.forEach(function (t) {
+      if (!t.id || typeof t.stop !== 'boolean') return;
+      var b = byId[t.id] = byId[t.id] || { n: 0, s: 0 };
+      b.n++;
+      if (t.stop) b.s++;
+    });
+    var top = Object.keys(byId).filter(function (k) { return byId[k].n >= 4; })
+      .sort(function (a, b) { return byId[b].s / byId[b].n - byId[a].s / byId[a].n; }).slice(0, 6);
+    if (top.length) {
+      kids.push(h('div', { class: 'cap small', text: 'Cards that worked best' }));
+      kids.push(h('div', { class: 'card' }, top.map(function (k) {
+        return h('p', { class: 'sb', text: (INSIGHT_NAMES[k] || k) + ': ' + pct(byId[k].s, byId[k].n) + '% (' + byId[k].s + ' of ' + byId[k].n + ')' });
+      })));
+    }
+    kids.push(h('button', { class: 'btn', type: 'button', text: 'Back', onclick: function () { show('settings'); } }));
+    return kids;
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Headline numbers                                                    */
+  /* ------------------------------------------------------------------ */
+
+  function tile(value, label, good) {
+    return h('div', { class: 'tile' + (good ? ' good' : '') }, [h('div', { class: 'tv', text: value }), h('div', { class: 'tl', text: label })]);
+  }
+  function opensOf(key) {
+    if (!hasDay(key)) return 0;
+    var d = sday(key);
+    return d.appOpens || d.opens;
+  }
+  function streakNoExtra() {
+    var n = 0;
+    for (var i = 1; i <= 60; i++) {
+      var k = keyAgo(i);
+      if (!hadData(k) || extOf(k) > 0) break;
+      n++;
+    }
+    return n;
+  }
+  function metricsView() {
+    var T = sday(state.day), W = keysRange(6, 0), wk = agg(W), lim = state.limitMin * 60;
+    var opensW = sum(W.map(opensOf)), minsW = sum(W.map(totalOf)), extW = sum(W.map(extOf));
+    var past = keysRange(7, 1).filter(hadData);
+    var under = past.filter(function (k) { return totalOf(k) < lim && extOf(k) === 0; }).length;
+    var lastWeek = keysRange(7, 1), weekBefore = keysRange(14, 8);
+    var a7 = sum(lastWeek.map(totalOf)), b7 = sum(weekBefore.map(totalOf));
+    var change = weekBefore.filter(hadData).length >= 4 && b7 > 0 ? Math.round((a7 / b7 - 1) * 100) : null;
+    var streak = streakNoExtra(), opensT = T.appOpens || T.opens;
+    var wins = [tile(String(wk.done), '“I’m done” ' + (wk.done === 1 ? 'tap' : 'taps') + ' this week', wk.done > 0),
+      tile(String(wk.notNow), (wk.notNow === 1 ? 'time' : 'times') + ' you turned back at the opening screen', wk.notNow > 0),
+      tile(plural(streak, 'day'), 'in a row without extra time', streak > 0)];
+    wins.push(change === null ? tile(String(past.length ? under : 0), 'days within your limit this week', under > 0)
+      : tile((change > 0 ? '+' : change < 0 ? '−' : '') + Math.abs(change) + '%', 'time on X against the week before', change < 0));
+    return [
+      h('div', { class: 'cap small', text: 'Today' }),
+      h('div', { class: 'tiles' }, [tile(String(opensT), opensT === 1 ? 'time opened' : 'times opened'), tile(mins(state.usedSec), 'on X'),
+        tile(String(T.seen), 'posts seen'), tile(mins(remainingSec()), 'of your limit still unused', true)]),
+      h('div', { class: 'cap small', text: 'Last 7 days' }),
+      h('div', { class: 'tiles' }, [tile(String(opensW), 'times opened, ' + num(opensW / 7) + ' a day'), tile(mins(minsW / 7), 'a day on average'),
+        tile(under + ' of ' + past.length, 'days within your limit', under > 0), tile(String(extW), (extW === 1 ? 'time' : 'times') + ' extra time taken')]),
+      h('div', { class: 'cap small', text: 'Wins' }),
+      h('div', { class: 'tiles' }, wins)
+    ];
   }
 
   // Colour for the stretch of the day from a to b seconds. A block that
@@ -1988,6 +2338,7 @@
       : m === 'gate' ? buildGate()
       : m === 'week' ? buildWeek()
       : m === 'insights' ? buildInsightsScreen()
+      : m === 'experiment' ? buildExperiment()
       : m === 'checkpoint' ? buildCheckpoint(arg)
       : m === 'lock' ? buildLock()
       : m === 'settings' ? buildSettings()
@@ -2088,6 +2439,9 @@
   }
 
   function buildCheckpoint(cp) {
+    var trial = checkinTrial(cp), arm = armById(trial.arm);
+    var ins = arm.tone ? pickInsight(arm.tone) : null;
+    if (ins && !trial.id) { trial.id = ins.id; saveStats(); }
     var gone = Math.round(cp * STEP / 60);
     var left = Math.ceil(remainingSec() / 60);
     var readyAt = Date.now() + CHECK_WAIT * 1000;
@@ -2100,6 +2454,7 @@
     go.addEventListener('click', function () {
       if (go.disabled) return;
       state.ackCp = Math.max(state.ackCp, cp);
+      answerTrial(trial, 'go');
       bump('ci', 'go');
       save();
       show(null);
@@ -2113,9 +2468,9 @@
       big,
       h('div', { class: 'cap', text: 'minutes gone' }),
       h('p', { class: 'txt', text: left + ' min left today. Is this still useful, or just scrolling?' }),
-      insightCard(pickInsight()),
+      ins ? insightCard(ins) : null,
       todayLine(),
-      h('button', { class: 'btn', type: 'button', text: 'I’m done', onclick: function () { bump('ci', 'done'); save(); show('bye'); } }),
+      h('button', { class: 'btn', type: 'button', text: 'I’m done', onclick: function () { answerTrial(trial, 'done'); bump('ci', 'done'); save(); show('bye'); } }),
       go,
       h('p', { class: 'note', text: 'Your clock is paused while this screen is up.' })
     ];
@@ -2386,7 +2741,8 @@
       .concat([
         h('p', { class: 'note', text: 'Used today: ' + Math.floor(state.usedSec / 60) + ' min' +
           (state.extCount ? ' · extra time taken ' + state.extCount + '×' : '') + ' · v' + VERSION }),
-        h('button', { class: 'btn ghost', type: 'button', text: 'See your patterns', onclick: function () { show('insights'); } }),
+        h('button', { class: 'btn ghost', type: 'button', text: 'Your stats and patterns', onclick: function () { show('insights'); } }),
+        h('button', { class: 'btn ghost', type: 'button', text: 'Experiment: what works best', onclick: function () { show('experiment'); } }),
         reportButton(),
         updateButton(),
         h('button', {
@@ -2589,6 +2945,7 @@
     var locked = state.usedSec >= budgetSec();
     if (wantGate) {
       wantGate = false;
+      try { var od = sday(state.day); od.appOpens = (od.appOpens || 0) + 1; saveStats(); } catch (e) {}
       if (!locked && (!mode || mode === 'settings')) show('gate', Date.now());
     }
     // Only time spent in X itself (or its settings) uses the day's minutes;
@@ -2613,6 +2970,7 @@
       if (mode !== 'lock') {
         var ld = sday(state.day);
         if (ld.lock < 0) { ld.lock = Math.floor(nowMin()); saveStats(); }
+        resolvePending(false);
         save();
         show('lock');
       }

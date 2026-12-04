@@ -80,12 +80,13 @@ function richStats() {
 
   // 2. Check-ins: an insight every time, a different one each time, answers counted
   const rich = richStats();
+  rich.stats.exp = { v: 1, start: key(0), queue: ['mirror', 'wins', 'cost', 'plain'], trials: [], pending: -1, seq: 0 };
   ({ ctx, page } = await open({ limitMin: 90, day: key(0), usedSec: 280, ackCp: 0, weekSeen: key(0), hist: rich.hist, ts: Date.now() }, rich.stats));
   await page.clock.runFor(25000);
   let t1 = await ovText(page);
   const card1 = await page.evaluate(`${R}.querySelector('.ov .card .hd') && ${R}.querySelector('.ov .card .hd').textContent`);
   ok(/MINUTES GONE/i.test(t1 || '') && card1 && card1.length > 20, 'check-in shows an insight: ' + card1);
-  ok(/Today: 1 visit · \d+ posts? seen · \d+ likes? · \d+ (post or reply|posts or replies) sent/.test(t1 || ''), 'check-in shows today in one line');
+  ok(/Opened \d+× today · \d+ posts? seen · \d+ likes? · \d+ (post or reply|posts or replies) sent/.test(t1 || ''), 'check-in shows today in one line');
   await page.screenshot({ path: path.join(require('os').tmpdir(), 'xf-insight.png') });
   await page.clock.runFor(61000);
   await clickBtn(page, 'Keep going');
@@ -100,19 +101,77 @@ function richStats() {
   await clickBtn(page, 'I’m done'); await page.clock.runFor(500);
   st = await stats(page); d = st.days[key(0)];
   ok(d.ci.go === 2 && d.ci.done === 1 && st.shown[key(0)].length === 3, 'check-in answers are counted ' + JSON.stringify(d.ci));
+  const tr = st.exp.trials;
+  ok(tr.length === 3 && tr.map(t => t.arm).join() === 'mirror,wins,cost' && tr.every(t => t.id), 'each check-in is a trial with its arm and card ' + JSON.stringify(tr.map(t => [t.arm, t.id, t.ans, t.stop])));
+  ok(tr[0].ans === 'go' && tr[0].stop === false && tr[0].after >= 290 && tr[1].stop === false && tr[2].ans === 'done' && tr[2].stop === true,
+    'Keep going then reaching the next check-in = did not work; I\'m done = worked');
+  const tones = { mirror: 'mirror', wins: 'win', cost: 'cost' };
+  console.log('  cards by arm: ' + tr.map(t => t.arm + ' → ' + t.id).join(', '));
+  await ctx.close();
+
+  // 2b. Keep going, then leaving X before the next check-in counts as worked; the plain arm shows no card;
+  //     reloading on the same check-in does not count it twice.
+  const s2 = richStats();
+  s2.stats.exp = { v: 1, start: key(0), queue: ['plain', 'wins', 'mirror', 'cost'], trials: [], pending: -1, seq: 0 };
+  ({ ctx, page } = await open({ limitMin: 90, day: key(0), usedSec: 290, ackCp: 0, weekSeen: key(0), hist: s2.hist, ts: Date.now() }, s2.stats));
+  await page.clock.runFor(15000);
+  ok(/MINUTES GONE/i.test(await ovText(page) || '') && !(await page.evaluate(`${R}.querySelector('.ov .card')`)), 'the "No card" arm shows the check-in without a card');
+  await page.reload(); await page.clock.runFor(5000);
+  st = await stats(page);
+  ok(st.exp.trials.length === 1, 'reopening the same check-in does not add a trial');
+  await page.clock.runFor(61000);
+  await clickBtn(page, 'Keep going'); await page.clock.runFor(30000);
+  await page.evaluate(() => Object.defineProperty(document, 'visibilityState', { get: () => window.__vis || 'visible', configurable: true }));
+  await page.evaluate(() => { window.__vis = 'hidden'; document.dispatchEvent(new Event('visibilitychange')); });
+  await page.clock.runFor(60000);
+  await page.evaluate(() => { window.__vis = 'visible'; document.dispatchEvent(new Event('visibilitychange')); });
+  await page.clock.runFor(10000);
+  await page.evaluate(() => { window.__vis = 'hidden'; document.dispatchEvent(new Event('visibilitychange')); });
+  st = await stats(page);
+  const t0 = st.exp.trials[0];
+  ok(t0.arm === 'plain' && t0.ans === 'go' && t0.stop === true && t0.after >= 25 && t0.after < 40 && st.exp.pending === -1,
+    'Keep going, then leaving before the next check-in = worked ' + JSON.stringify(t0));
+  await ctx.close();
+
+  // 2c. After the test period, the winner is shown most of the time; the results screen explains it.
+  const s3 = richStats();
+  const trials = []; let n = 0;
+  const rates = { plain: 0.1, mirror: 0.15, wins: 0.45, cost: 0.2 };
+  for (const arm of Object.keys(rates)) for (let i = 0; i < 70; i++) {
+    trials.push({ n: ++n, d: key(22 - Math.floor(i / 4)), m: 600, arm, id: arm === 'plain' ? '' : ['feeds', 'peak', 'streak', 'year'][i % 4], s: 0, ans: i % 3 ? 'go' : 'done', stop: i < 70 * rates[arm], after: 120 });
+  }
+  s3.stats.exp = { v: 1, start: key(25), queue: [], trials, pending: -1, seq: n };
+  ({ ctx, page } = await open({ limitMin: 90, day: key(0), usedSec: 100, ackCp: 0, weekSeen: key(0), hist: s3.hist, ts: Date.now() }, s3.stats));
+  await page.evaluate(`${R}.querySelector('.main').click()`);
+  await clickBtn(page, 'Experiment: what works best'); await page.clock.runFor(300);
+  const ex = await page.evaluate(`${R}.querySelector('.ov').innerText`);
+  ok(/Doubling down: Progress is shown most often/.test(ex) && /PROGRESS · LEADING/i.test(ex) && /Worked 46% of the time \(32 of 70\)/.test(ex) && /Cards that worked best/i.test(ex) && !/NaN|undefined/.test(ex),
+    'results screen: phase, leader, rates and best cards');
+  await page.screenshot({ path: path.join(require('os').tmpdir(), 'xf-experiment.png') });
+  await clickBtn(page, 'Back'); await clickBtn(page, 'Done'); await page.clock.runFor(1500);
+  for (let i = 0; i < 3; i++) {
+    await page.evaluate(() => { const s = JSON.parse(localStorage.getItem('xfocus.v1')); }); // keep state as is
+    await page.clock.runFor(300000 + 2000);
+    await page.clock.runFor(61000);
+    await clickBtn(page, 'Keep going'); await page.clock.runFor(1000);
+  }
+  st = await stats(page);
+  const newArms = st.exp.trials.slice(-3).map(t => t.arm);
+  ok(newArms.filter(a => a === 'wins').length >= 2, 'the leader is picked most of the time now: ' + newArms.join(', '));
   await ctx.close();
 
   // 3. The patterns screen, on three weeks of data
   ({ ctx, page } = await open({ limitMin: 90, day: key(0), usedSec: 1500, ackCp: 5, weekSeen: key(0), hist: rich.hist, ts: Date.now() }, rich.stats));
   await page.clock.runFor(3000);
   await page.evaluate(`${R}.querySelector('.main').click()`);
-  await clickBtn(page, 'See your patterns');
+  await clickBtn(page, 'Your stats and patterns');
   await page.clock.runFor(300);
   const pat = await page.evaluate(`(() => { const cards = [...${R}.querySelectorAll('.ov .card')]; return { n: cards.length, heads: cards.map(c => c.querySelector('.hd').textContent), text: ${R}.querySelector('.ov').innerText, vis: ${R}.querySelectorAll('.ov .hrs, .ov .split, .ov .week').length }; })()`);
   ok(pat.n >= 12, 'patterns screen lists many insights: ' + pat.n);
+  ok(/TODAY[\s\S]*times? opened[\s\S]*LAST 7 DAYS[\s\S]*days within your limit[\s\S]*WINS[\s\S]*\u201cI\u2019m done\u201d taps this week/i.test(pat.text), 'headline numbers: today, last 7 days, wins');
   ok(!/NaN|undefined|Infinity|null|\[object/.test(pat.text), 'no broken numbers in any insight');
   ok(pat.vis >= 3, 'insights with charts draw them: ' + pat.vis);
-  const want = ['heaviest hour', 'For you', 'after 11 pm', 'hit your limit', 'extra time', 'a year', 'Last 7 days'];
+  const want = ['heaviest hour', 'For you', 'after 11 pm', 'hit your limit', 'extra time', 'a year', 'Last 7 days', 'within your limit', 'I’m done', 'unused'];
   const missing = want.filter(w => !pat.heads.some(hd => hd.includes(w)));
   ok(!missing.length, 'expected patterns found (missing: ' + missing.join(', ') + ')');
   console.log('  sample: ' + pat.heads.slice(0, 6).join('\n          '));
@@ -126,7 +185,8 @@ function richStats() {
     ({ ctx, page } = await open({ limitMin: 30, day: key(0), usedSec: 295, ackCp: 0, weekSeen: key(0), ts: Date.now() }, bad));
     await page.clock.runFor(8000);
     const c = await page.evaluate(`${R}.querySelector('.ov .card .hd') && ${R}.querySelector('.ov .card .hd').textContent`);
-    ok(c && c.length > 5, 'damaged saved data: check-in still shows an insight (' + bad.slice(0, 20) + '…)');
+    const arm = ((await stats(page)).exp.trials.slice(-1)[0] || {}).arm;
+    ok(/MINUTES GONE/i.test(await ovText(page) || '') && ((c && c.length > 5) || arm === 'plain'), 'damaged saved data: check-in still works (' + bad.slice(0, 20) + '…, ' + arm + ')');
     await ctx.close();
   }
 
