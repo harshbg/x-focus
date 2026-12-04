@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X Focus
 // @namespace    x-focus
-// @version      2.6.0
+// @version      2.7.0
 // @description  X without video or ads, in greyscale, with a daily time budget and a check-in every 5 minutes.
 // @match        https://x.com/*
 // @match        https://mobile.x.com/*
@@ -25,7 +25,7 @@
   if (window.__xFocusOn) return;
   window.__xFocusOn = true;
 
-  var VERSION = '2.6.0';
+  var VERSION = '2.7.0';
 
   // Present only inside the X Focus Android app.
   var NATIVE = null;
@@ -143,6 +143,24 @@
       'overflow:auto;overscroll-behavior:contain;font-family:' + FONT + '}',
     '.in{margin:auto;display:flex;flex-direction:column;align-items:center;gap:16px;width:100%;max-width:320px;text-align:center}',
     '.big{font-size:min(44vw,200px);font-weight:900;line-height:.85;font-variant-numeric:tabular-nums;letter-spacing:-.04em}',
+    '.big.mid{font-size:min(30vw,128px)}',
+    '.card{width:100%;text-align:left;background:#0f0f0f;border:1px solid #2c2c2c;border-radius:14px;padding:14px 16px;' +
+      'display:flex;flex-direction:column;gap:10px}',
+    '.card .k{font-size:11px;font-weight:800;letter-spacing:.14em;text-transform:uppercase;color:#8a8a8a}',
+    '.card .k:empty{display:none}',
+    '.card .hd{font-size:17px;line-height:1.35;font-weight:700;color:#fff;margin:0;text-wrap:balance}',
+    '.card .sb{font-size:14px;line-height:1.4;color:#a8a8a8;margin:0}',
+    '.cards{display:flex;flex-direction:column;gap:12px;width:100%}',
+    '.card .cards{gap:8px}',
+    '.hrs{display:flex;align-items:flex-end;gap:2px;height:40px}',
+    '.hrs i{flex:1 1 0;background:#4a4a4a;border-radius:1px}',
+    '.hrs i.pk{background:#ffd60a}',
+    '.axis{display:flex;justify-content:space-between;font-size:10px;color:#7d7d7d;margin-top:4px;font-variant-numeric:tabular-nums}',
+    '.split{display:flex;height:10px;border-radius:5px;overflow:hidden;gap:2px}',
+    '.split i{display:block;min-width:3px}',
+    '.legend{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12px;color:#a8a8a8;font-variant-numeric:tabular-nums}',
+    '.legend b{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:5px}',
+    '.today{font-size:12px;line-height:1.4;color:#8a8a8a;margin:0;font-variant-numeric:tabular-nums}',
     '.cap{font-size:24px;font-weight:900;letter-spacing:.1em;text-transform:uppercase;line-height:1.1}',
     '.cap.small{font-size:13px;letter-spacing:.14em;margin-top:8px}',
     '.txt{font-size:17px;line-height:1.4;max-width:30ch;color:#cfcfcf;margin:0}',
@@ -380,6 +398,554 @@
     if (!lim) return 0;
     var f = sec / lim;
     return f < 1 / 3 ? 0 : f < 2 / 3 ? 1 : 2;
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Usage analytics: kept on this phone only                            */
+  /* ------------------------------------------------------------------ */
+
+  var SKEY = 'xfocus.stats.v1', STATS_DAYS = 35, SESSION_GAP = 15000;
+  var DAYNAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  var stats = loadStats(), statsDirty = 0, sess = null, seenKeys = {}, seenCount = 0;
+
+  function loadStats() {
+    var o = null;
+    try { o = JSON.parse(window.localStorage.getItem(SKEY) || 'null'); } catch (e) {}
+    if (!o || typeof o !== 'object' || !o.days || typeof o.days !== 'object') o = { v: 1, days: {} };
+    if (!o.shown || typeof o.shown !== 'object') o.shown = {};
+    return o;
+  }
+
+  function r1(x) { return Math.round((Number(x) || 0) * 10) / 10; }
+
+  function saveStats() {
+    statsDirty = 0;
+    var keys = Object.keys(stats.days).filter(function (k) { return /^\d{4}-\d\d-\d\d$/.test(k); }).sort();
+    Object.keys(stats.days).forEach(function (k) { if (keys.indexOf(k) < 0) delete stats.days[k]; });
+    while (keys.length > STATS_DAYS) delete stats.days[keys.shift()];
+    Object.keys(stats.shown).forEach(function (k) { if (k !== state.day) delete stats.shown[k]; });
+    keys.forEach(function (k) {
+      var d = sday(k);
+      d.h = d.h.map(r1);
+      for (var t in d.tab) d.tab[t] = r1(d.tab[t]);
+      d.s = d.s.map(function (x) { return [Number(x[0]) || 0, r1(x[1]), Number(x[2]) || 0]; });
+    });
+    try { window.localStorage.setItem(SKEY, JSON.stringify(stats)); } catch (e) {}
+  }
+
+  // One day's record, created or repaired as needed.
+  function sday(key) {
+    var d = stats.days[key];
+    if (!d || typeof d !== 'object') d = stats.days[key] = {};
+    if (!Array.isArray(d.h) || d.h.length !== 24) d.h = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    if (!d.tab || typeof d.tab !== 'object') d.tab = {};
+    if (!Array.isArray(d.s)) d.s = [];
+    if (!d.ci || typeof d.ci !== 'object') d.ci = { done: 0, go: 0 };
+    if (!d.act || typeof d.act !== 'object') d.act = {};
+    if (!Array.isArray(d.ext)) d.ext = [];
+    ['opens', 'notNow', 'seen', 'peek'].forEach(function (k) { if (typeof d[k] !== 'number') d[k] = 0; });
+    ['lock', 'first', 'last'].forEach(function (k) { if (typeof d[k] !== 'number') d[k] = -1; });
+    return d;
+  }
+  function hasDay(key) { return !!stats.days[key]; }
+  function nowMin() { var n = new Date(); return n.getHours() * 60 + n.getMinutes() + n.getSeconds() / 60; }
+
+  // Where the time is going: the three timelines, other Home tabs, posts,
+  // notifications, search, chat, and everything else (profiles, lists...).
+  function viewCat() {
+    var p = window.location.pathname;
+    if (p === '/home') {
+      var t = activeTab();
+      return t === 0 ? 'f' : t === 1 ? 'g' : t === 2 ? 'l' : 't';
+    }
+    if (/^\/[^/]+\/status\//.test(p)) return 'p';
+    if (/^\/notifications/.test(p)) return 'n';
+    if (/^\/(explore|search)/.test(p)) return 's';
+    if (/^\/(messages|i\/chat)/.test(p)) return 'm';
+    return 'u';
+  }
+
+  function track(step) {
+    var key = state.day, d = sday(key), now = new Date(), min = now.getHours() * 60 + now.getMinutes();
+    d.h[now.getHours()] += step;
+    var c = viewCat();
+    d.tab[c] = (d.tab[c] || 0) + step;
+    if (d.first < 0) d.first = min;
+    d.last = min;
+    if (!sess || sess.day !== key || !d.s[sess.i]) startSession(key, d, min);
+    d.s[sess.i][1] += step;
+    stats.lastSeen = Date.now();
+    stats.lastDay = key;
+    if (++statsDirty >= 5) saveStats();
+  }
+
+  // A visit starts after 15 seconds or more away from X.
+  function startSession(key, d, min) {
+    var last = d.s.length - 1;
+    if (last >= 0 && stats.lastDay === key && Date.now() - (stats.lastSeen || 0) < SESSION_GAP) {
+      sess = { day: key, i: last };
+      return;
+    }
+    d.opens++;
+    if (d.s.length < 80) d.s.push([min, 0, 0]);
+    sess = { day: key, i: d.s.length - 1 };
+  }
+
+  function bump(field, sub) {
+    if (!loaded) return;
+    var d = sday(state.day);
+    if (sub) d[field][sub] = (d[field][sub] || 0) + 1;
+    else d[field] = (d[field] || 0) + 1;
+    saveStats();
+  }
+
+  // Posts that were on screen long enough to count as seen (each once per page).
+  function scanSeen() {
+    if (!loaded || mode || document.visibilityState !== 'visible' || !state.limitMin || state.usedSec >= budgetSec()) return;
+    var arts = document.querySelectorAll('article'), top = barH + 30, bottom = window.innerHeight - navH - 30;
+    var d = null;
+    for (var i = 0; i < arts.length; i++) {
+      var a = arts[i];
+      if (a.hasAttribute('data-xf-ad') || a.closest('[data-xf-spacecell]')) continue;
+      var r = a.getBoundingClientRect();
+      if (r.height < 20) continue;
+      var vis = Math.min(r.bottom, bottom) - Math.max(r.top, top);
+      if (vis < Math.min(r.height * 0.5, 160)) continue;
+      var t = a.querySelector('a[href*="/status/"] time');
+      var key = t && t.parentElement && t.parentElement.getAttribute('href');
+      if (!key || seenKeys[key]) continue;
+      seenKeys[key] = 1;
+      seenCount++;
+      d = d || sday(state.day);
+      d.seen++;
+      if (sess && sess.day === state.day && d.s[sess.i]) d.s[sess.i][2]++;
+      statsDirty++;
+    }
+    if (seenCount > 5000) { seenKeys = {}; seenCount = 0; }
+  }
+
+  var ACT_SEL = '[data-testid="like"], [data-testid="retweetConfirm"], [data-testid="bookmark"], [data-testid="reply"], ' +
+    '[data-testid="tweetButton"], [data-testid="tweetButtonInline"], [data-testid$="-follow"]';
+  function listenForActions() {
+    document.addEventListener('click', function (e) {
+      if (!loaded || !e.target || !e.target.closest) return;
+      var el = e.target.closest(ACT_SEL);
+      if (!el) return;
+      var t = el.getAttribute('data-testid') || '';
+      var k = t === 'like' ? 'like' : t === 'retweetConfirm' ? 'rt' : t === 'bookmark' ? 'bm' :
+        t === 'reply' ? 'replyOpen' : /-follow$/.test(t) ? 'follow' : 'post';
+      bump('act', k);
+    }, true);
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Insights                                                            */
+  /* ------------------------------------------------------------------ */
+
+  function keyAgo(n) {
+    var d = new Date();
+    return dayKey(new Date(d.getFullYear(), d.getMonth(), d.getDate() - n));
+  }
+  // Day keys from `from` days ago to `to` days ago, oldest first.
+  function keysRange(from, to) {
+    var out = [];
+    for (var i = from; i >= to; i--) out.push(keyAgo(i));
+    return out;
+  }
+  function sum(a) { var s = 0; for (var i = 0; i < a.length; i++) s += Number(a[i]) || 0; return s; }
+  function median(a) {
+    if (!a.length) return 0;
+    var b = a.slice().sort(function (x, y) { return x - y; }), m = Math.floor(b.length / 2);
+    return b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2;
+  }
+  function totalOf(key) {
+    if (key === state.day) return state.usedSec;
+    if (state.hist[key]) return state.hist[key].u || 0;
+    return hasDay(key) ? sum(sday(key).h) : 0;
+  }
+  function extOf(key) {
+    if (key === state.day) return state.extCount;
+    if (state.hist[key]) return state.hist[key].x || 0;
+    return hasDay(key) ? sday(key).ext.length : 0;
+  }
+  function hadData(key) { return totalOf(key) > 0 || hasDay(key); }
+  function mins(sec) {
+    var m = Math.round(sec / 60);
+    if (m < 60) return m + ' min';
+    var hh = Math.floor(m / 60), mm = m % 60;
+    return hh + ' h' + (mm ? ' ' + mm + ' min' : '');
+  }
+  function clock(min) {
+    min = ((Math.round(min) % 1440) + 1440) % 1440;
+    var hh = Math.floor(min / 60), mm = min % 60;
+    return (hh % 12 || 12) + ':' + (mm < 10 ? '0' : '') + mm + ' ' + (hh < 12 ? 'am' : 'pm');
+  }
+  function hourName(hh) { return (hh % 12 || 12) + ' ' + (hh < 12 ? 'am' : 'pm'); }
+  function pct(a, b) { return b ? Math.round(a / b * 100) : 0; }
+  function num(x) { return x < 10 ? (Math.round(x * 10) / 10).toString() : String(Math.round(x)); }
+  function plural(n, one, many) { return n + ' ' + (n === 1 ? one : (many || one + 's')); }
+  function partOfDay(min) { return min < 720 ? 'morning' : min < 1020 ? 'afternoon' : min < 1260 ? 'evening' : 'night'; }
+  function listLabel() { return state.listName || 'your list'; }
+
+  // Everything about a set of days, from the analytics records.
+  function agg(keys) {
+    var a = { h: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], tab: {}, sess: [], done: 0, go: 0,
+      seen: 0, act: {}, ext: [], lock: [], notNow: 0, firsts: [], days: 0 };
+    keys.forEach(function (k) {
+      if (!hasDay(k)) return;
+      var d = sday(k);
+      a.days++;
+      for (var i = 0; i < 24; i++) a.h[i] += d.h[i];
+      for (var t in d.tab) a.tab[t] = (a.tab[t] || 0) + d.tab[t];
+      d.s.forEach(function (s) { a.sess.push({ key: k, start: s[0], sec: s[1], seen: s[2] }); });
+      a.done += d.ci.done || 0;
+      a.go += d.ci.go || 0;
+      a.seen += d.seen;
+      for (var x in d.act) a.act[x] = (a.act[x] || 0) + d.act[x];
+      d.ext.forEach(function (m) { a.ext.push({ key: k, min: m }); });
+      if (d.lock >= 0) a.lock.push({ key: k, min: d.lock });
+      a.notNow += d.notNow;
+      if (d.first >= 0) a.firsts.push({ key: k, min: d.first });
+    });
+    return a;
+  }
+
+  var TAB_INFO = [['f', 'For you', '#ff453a'], ['g', 'Following', '#4aa3ff'], ['l', '', '#ffd60a'], ['o', 'Everything else', '#7d7d7d']];
+
+  function buildInsights() {
+    var out = [], today = state.day, T = sday(today), now = nowMin();
+    var W = keysRange(6, 0), PW = keysRange(13, 7), wk = agg(W), pw = agg(PW);
+    function add(id, score, head, sub, vis) {
+      out.push({ id: id, score: score, j: Math.random() * 12, head: head, sub: sub || '', vis: vis || null });
+    }
+    var cur = sess && sess.day === today ? T.s[sess.i] : null;
+    var wkTab = sum(Object.keys(wk.tab).map(function (k) { return wk.tab[k]; }));
+    var f = wk.tab.f || 0, g = wk.tab.g || 0, l = wk.tab.l || 0, other = wkTab - f - g - l;
+
+    // Pace of this visit against the usual.
+    if (cur && cur[1] >= 120 && cur[2] >= 8) {
+      var pace = cur[2] / (cur[1] / 60);
+      var past = wk.sess.filter(function (s) { return s.seen > 0 && s.sec >= 60 && !(s.key === today && s.start === cur[0]); });
+      var ps = sum(past.map(function (s) { return s.sec; })), pn = sum(past.map(function (s) { return s.seen; }));
+      var avg = past.length >= 3 && ps > 0 ? pn / (ps / 60) : 0;
+      var sub = !avg ? 'Fast scrolling is usually skimming, not reading.'
+        : pace > avg * 1.25 ? Math.round((pace / avg - 1) * 100) + '% faster than your usual ' + num(avg) + ' a minute. That is skimming, not reading.'
+        : pace < avg * 0.8 ? 'Slower than your usual ' + num(avg) + ' a minute: more reading, less skimming.'
+        : 'About your usual pace of ' + num(avg) + ' a minute.';
+      add('pace', avg && (pace > avg * 1.25 || pace < avg * 0.8) ? 86 : 72,
+        'This visit: ' + plural(cur[2], 'post') + ' in ' + mins(cur[1]) + ', ' + num(pace) + ' a minute.', sub);
+    }
+
+    // Which feed gets the time.
+    if (wkTab >= 600) {
+      var pf = pct(f, wkTab), pg = pct(g, wkTab), pl = pct(l, wkTab), po = Math.max(0, 100 - pf - pg - pl);
+      var parts = [[f, 'For you', TAB_INFO[0][2]], [g, 'Following', TAB_INFO[1][2]], [l, listLabel(), TAB_INFO[2][2]], [other, 'Everything else', TAB_INFO[3][2]]];
+      var head = pf >= 50 ? pf + '% of your X time this week was For you: the feed X picks for you.'
+        : pg + pl >= 50 ? pg + pl + '% of your time this week went to feeds you chose: Following and ' + listLabel() + '.'
+        : 'This week: For you ' + pf + '%, Following ' + pg + '%, ' + listLabel() + ' ' + pl + '%.';
+      add('feeds', pf >= 50 ? 84 : 74, head,
+        pf >= 50 ? 'Following and ' + listLabel() + ' together got ' + (pg + pl) + '%.' : 'Everything else (posts, notifications, search, chat, profiles): ' + po + '%.',
+        { type: 'split', parts: parts });
+    }
+
+    // Peak hour of the week.
+    var wkH = sum(wk.h);
+    if (wkH >= 1200) {
+      var p = 0;
+      for (var i = 1; i < 24; i++) if (wk.h[i] > wk.h[p]) p = i;
+      add('peak', 66 + Math.min(14, pct(wk.h[p], wkH) / 3), 'Your heaviest hour is ' + hourName(p) + ' to ' + hourName((p + 1) % 24) + ': ' + mins(wk.h[p]) + ' this week.',
+        pct(wk.h[p], wkH) + '% of all your time on X falls in that one hour.', { type: 'hours', values: wk.h, peak: p });
+    }
+
+    // Late nights.
+    var lateDays = 0, lateSec = 0;
+    W.forEach(function (k) {
+      if (!hasDay(k)) return;
+      var dh = sday(k).h, late = dh[23] + dh[0] + dh[1] + dh[2] + dh[3] + dh[4];
+      if (late >= 60) lateDays++;
+      lateSec += late;
+    });
+    if (lateDays >= 2) {
+      add('late', 62 + lateDays * 4, 'You were on X after 11 pm on ' + lateDays + ' of the last 7 days.',
+        mins(lateSec) + ' of late-night scrolling this week.');
+    }
+
+    // First look of the day.
+    if (wk.firsts.length >= 3) {
+      var fm = wk.firsts.map(function (x) { return x.min; }), early = fm.filter(function (m) { return m < 480; }).length;
+      add('morning', early >= 3 ? 64 : 52, 'Your first look at X starts around ' + clock(sum(fm) / fm.length) + ' on average.',
+        early >= 2 ? 'On ' + early + ' of the last ' + fm.length + ' days it was before 8 am.' : 'Earliest this week: ' + clock(Math.min.apply(null, fm)) + '.');
+    }
+
+    // How often today.
+    var todaySess = T.s.slice().sort(function (a, b) { return a[0] - b[0]; });
+    if (T.opens >= 3 && T.first >= 0) {
+      var every = (now - T.first) / Math.max(1, T.opens - 1);
+      var med = median(todaySess.map(function (s) { return s[1]; }));
+      add('opens', 58 + Math.min(T.opens, 20), "You've opened X " + T.opens + ' times today, about once every ' + mins(every * 60) + '.',
+        'Half of today’s visits lasted under ' + mins(Math.max(60, med)) + '. Quick, frequent checks are the habit loop.');
+    }
+
+    // Coming back soon after leaving, and the longest break.
+    if (todaySess.length >= 2) {
+      var quick = 0, longest = 0, from = 0, to = 0;
+      for (i = 1; i < todaySess.length; i++) {
+        var end = todaySess[i - 1][0] + todaySess[i - 1][1] / 60, gap = todaySess[i][0] - end;
+        if (gap < 10) quick++;
+        if (gap > longest) { longest = gap; from = end; to = todaySess[i][0]; }
+      }
+      if (quick >= 2) add('quick', 64, 'You came back within 10 minutes of leaving ' + quick + ' times today.', 'The urge to check again comes fast.');
+      if (longest >= 30) add('break', 45, 'Your longest break from X today: ' + mins(longest * 60) + ', from ' + clock(from) + ' to ' + clock(to) + '.');
+    }
+
+    // Longest visit.
+    if (wk.sess.length >= 5) {
+      var others = wk.sess.filter(function (s) { return !(cur && s.key === today && s.start === cur[0]); });
+      var top = others.reduce(function (a, b) { return b.sec > a.sec ? b : a; }, others[0]);
+      if (cur && cur[1] >= 600 && cur[1] > top.sec) {
+        add('longnow', 88, 'This is your longest visit this week: ' + mins(cur[1]) + ' and counting.', 'Your typical visit is ' + mins(Math.max(60, median(others.map(function (s) { return s.sec; })))) + '.');
+      } else if (top && top.sec >= 300) {
+        add('longest', 55, 'Your longest visit this week was ' + mins(top.sec) + ', ' + DAYNAMES[dateOf(top.key).getDay()] + ' at ' + clock(top.start) + '.',
+          'A typical visit lasts ' + mins(Math.max(60, median(others.map(function (s) { return s.sec; })))) + '.');
+      }
+    }
+
+    // Answers at check-ins.
+    var ct = wk.done + wk.go;
+    if (ct >= 4) {
+      var rate = pct(wk.done, ct), prevT = pw.done + pw.go;
+      add('checkins', rate < 20 ? 70 : 58, 'At check-ins this week you chose “I’m done” ' + wk.done + ' of ' + ct + ' times.',
+        prevT >= 4 ? rate + '% this week, ' + pct(pw.done, prevT) + '% the week before.' : rate + '%. Every “Keep going” is a choice to stay.');
+    }
+
+    // Week against the week before.
+    var lastWeek = keysRange(7, 1), weekBefore = keysRange(14, 8);
+    var lwDays = lastWeek.filter(hadData).length, wbDays = weekBefore.filter(hadData).length;
+    if (lwDays >= 4 && wbDays >= 4) {
+      var a7 = sum(lastWeek.map(totalOf)), b7 = sum(weekBefore.map(totalOf));
+      if (b7 > 0) {
+        var ch = Math.round((a7 / b7 - 1) * 100);
+        add('trend', 66 + Math.min(15, Math.abs(ch) / 2), 'Last 7 days: ' + mins(a7) + ', ' +
+          (Math.abs(ch) < 3 ? 'about the same as the 7 days before.' : Math.abs(ch) + '% ' + (ch < 0 ? 'less' : 'more') + ' than the 7 days before.'),
+          'The week before: ' + mins(b7) + '.', { type: 'days', days: lastWeek.map(function (k) { return { label: 'SMTWTFS'.charAt(dateOf(k).getDay()), sec: totalOf(k), x: extOf(k) }; }) });
+      }
+    }
+
+    // Days without extra time.
+    var streak = 0;
+    for (i = 1; i <= 30; i++) {
+      var k = keyAgo(i);
+      if (!hadData(k) || extOf(k) > 0) break;
+      streak++;
+    }
+    if (streak >= 2) add('streak', 55 + Math.min(streak, 10) * 3, streak + ' days in a row without taking extra time.', state.extCount ? 'Today broke the run.' : 'Keep it going today.');
+
+    // Hitting the limit.
+    if (wk.lock.length >= 2) {
+      var lockAvg = sum(wk.lock.map(function (x) { return x.min; })) / wk.lock.length;
+      add('limit', 64, 'You hit your limit on ' + wk.lock.length + ' of the last 7 days, on average at ' + clock(lockAvg) + '.',
+        'Most of your time runs out in the ' + partOfDay(lockAvg) + '.');
+    }
+
+    // Extra time.
+    if (wk.ext.length >= 2) {
+      var lateExt = wk.ext.filter(function (x) { return x.min >= 1260; }).length;
+      add('extra', 60, 'You took extra time ' + wk.ext.length + ' times this week.',
+        lateExt ? lateExt + ' of them after 9 pm.' : 'Usually around ' + clock(sum(wk.ext.map(function (x) { return x.min; })) / wk.ext.length) + '.');
+    }
+
+    // Watching versus taking part.
+    if (T.seen >= 25) {
+      var likes = T.act.like || 0, talk = (T.act.post || 0), acts = likes + talk + (T.act.rt || 0) + (T.act.bm || 0) + (T.act.follow || 0);
+      add('engage', acts === 0 && T.seen >= 80 ? 80 : 62, 'Today: ' + plural(T.seen, 'post') + ' seen, ' + plural(likes, 'like') + ', ' + plural(talk, 'post or reply', 'posts or replies') + ' sent.',
+        acts === 0 ? 'All watching, no taking part.' : 'One action for every ' + Math.round(T.seen / acts) + ' posts you scroll past.');
+    }
+
+    // Day of the week.
+    var month = keysRange(27, 1).filter(hadData);
+    if (month.length >= 14) {
+      var by = [[], [], [], [], [], [], []];
+      month.forEach(function (k) { by[dateOf(k).getDay()].push(totalOf(k)); });
+      var best = -1, bestAvg = 0;
+      for (i = 0; i < 7; i++) {
+        if (by[i].length < 2) continue;
+        var av = sum(by[i]) / by[i].length;
+        if (av > bestAvg) { bestAvg = av; best = i; }
+      }
+      if (best >= 0) {
+        var rest = [];
+        for (i = 0; i < 7; i++) if (i !== best) rest = rest.concat(by[i]);
+        var restAvg = rest.length ? sum(rest) / rest.length : 0;
+        if (restAvg && bestAvg >= restAvg * 1.3) {
+          add('weekday', 60, DAYNAMES[best] + 's are your heaviest day: ' + mins(bestAvg) + ' on average.', 'Other days average ' + mins(restAvg) + '.');
+        }
+      }
+    }
+
+    // Today against a usual day at this hour.
+    var hrNow = Math.floor(now / 60), frac = (now % 60) / 60;
+    var usualDays = keysRange(7, 1).filter(function (k) { return hasDay(k) && sum(sday(k).h) > 0; });
+    if (usualDays.length >= 3) {
+      var usual = sum(usualDays.map(function (k) {
+        var dh = sday(k).h;
+        return sum(dh.slice(0, hrNow)) + dh[hrNow] * frac;
+      })) / usualDays.length;
+      var diff = state.usedSec - usual;
+      if ((usual >= 300 || state.usedSec >= 300) && Math.abs(diff) >= 300) {
+        add('pacing', 82, 'By ' + clock(now) + ' you usually have ' + mins(usual) + ' used. Today: ' + mins(state.usedSec) + '.',
+          diff > 0 ? mins(diff) + ' ahead of your usual day.' : mins(-diff) + ' behind your usual day. A good day so far.');
+      }
+    }
+
+    // Where today is heading.
+    var elapsed = now - (T.first >= 0 ? T.first : now);
+    if (state.usedSec >= 600 && elapsed >= 60 && remainingSec() > 120) {
+      var rateUse = state.usedSec / elapsed, hit = now + remainingSec() / rateUse;
+      if (hit < 1440) {
+        add('projection', 70, 'At today’s pace you’ll hit your limit around ' + clock(hit) + '.',
+          mins(state.usedSec) + ' used since your first visit at ' + clock(T.first) + '.');
+      } else {
+        add('projection', 56, 'At today’s pace you’ll end the day with about ' + mins(remainingSec() - rateUse * (1440 - now)) + ' to spare.',
+          mins(state.usedSec) + ' used since ' + clock(T.first) + '.');
+      }
+    }
+
+    // The year at this rate.
+    if (lwDays >= 3) {
+      var avgDay = sum(lastWeek.map(totalOf)) / 7;
+      if (avgDay >= 300) {
+        var hours = avgDay * 365 / 3600;
+        add('year', 50, 'At your recent ' + mins(avgDay) + ' a day, X takes about ' + Math.round(hours) + ' hours a year.',
+          'That’s ' + Math.round(hours / 16) + ' full waking days.');
+      }
+    }
+
+    // Backing out at the opening screen.
+    if (wk.notNow >= 1) {
+      add('notnow', 48, 'You turned back at the opening screen ' + plural(wk.notNow, 'time') + ' this week.', 'Each one is a visit that didn’t happen.');
+    }
+
+    // Time outside the feeds.
+    if (wkTab >= 600) {
+      var outside = [['p', 'single posts'], ['n', 'notifications'], ['s', 'search'], ['m', 'chat'], ['u', 'profiles and other pages'], ['t', 'other Home tabs']]
+        .map(function (x) { return { label: x[1], sec: wk.tab[x[0]] || 0 }; })
+        .sort(function (a, b) { return b.sec - a.sec; });
+      var outSec = sum(outside.map(function (x) { return x.sec; }));
+      if (pct(outSec, wkTab) >= 15) {
+        add('outside', 44, pct(outSec, wkTab) + '% of this week’s time was outside the feeds.', 'Mostly ' + outside[0].label + ': ' + mins(outside[0].sec) + '.');
+      }
+      if (pct(wk.tab.n || 0, wkTab) >= 10) {
+        add('notifs', 50, 'Notifications took ' + mins(wk.tab.n) + ' this week, ' + pct(wk.tab.n, wkTab) + '% of your time.');
+      }
+    }
+
+    // Volume scrolled.
+    if (wk.seen >= 100) {
+      add('volume', 50, 'You scrolled past about ' + wk.seen + ' posts in the last 7 days, ' + Math.round(wk.seen / Math.max(1, wk.days)) + ' a day.',
+        'How many of them do you remember?');
+    }
+
+    // Today's shape.
+    if (sum(T.h) >= 600) {
+      var tp = 0;
+      for (i = 1; i < 24; i++) if (T.h[i] > T.h[tp]) tp = i;
+      add('todayhours', 40, 'Today’s busiest hour so far: ' + hourName(tp) + ' to ' + hourName((tp + 1) % 24) + ', with ' + mins(T.h[tp]) + '.', '', { type: 'hours', values: T.h, peak: tp });
+    }
+
+    if (T.peek >= 1) {
+      add('colour', 25, 'Colour used ' + plural(T.peek, 'time') + ' today: ' + mins(state.colorUsedSec) + ' of ' + state.colorMin + ' min.');
+    }
+
+    add('today', 5, 'Today so far: ' + mins(state.usedSec) + ' in ' + plural(Math.max(1, T.opens), 'visit') + '.',
+      T.seen ? plural(T.seen, 'post') + ' scrolled past.' : '');
+    if (out.length < 3) {
+      add('learning', 2, 'Insights build up as you use X Focus.', 'In a few days this space will show your peak hours, pace and habits.');
+    }
+    return out;
+  }
+
+  // A new insight each time: the best one not yet shown today, never the same twice in a row.
+  function pickInsight() {
+    var all = buildInsights();
+    var shown = stats.shown[state.day] = Array.isArray(stats.shown[state.day]) ? stats.shown[state.day] : [];
+    var pool = all.filter(function (x) { return shown.indexOf(x.id) < 0 && x.id !== stats.lastId; });
+    if (pool.length) {
+      pool.sort(function (a, b) { return (b.score + b.j) - (a.score + a.j); });
+    } else {
+      pool = all.filter(function (x) { return x.id !== stats.lastId; });
+      if (!pool.length) pool = all;
+      pool.sort(function (a, b) { return shown.indexOf(a.id) - shown.indexOf(b.id); });
+    }
+    var pick = pool[0];
+    var at = shown.indexOf(pick.id);
+    if (at >= 0) shown.splice(at, 1);
+    shown.push(pick.id);
+    stats.lastId = pick.id;
+    saveStats();
+    return pick;
+  }
+
+  function insightCard(ins, label) {
+    var kids = [h('div', { class: 'k', text: label === undefined ? 'Insight' : label }), h('p', { class: 'hd', text: ins.head })];
+    if (ins.vis) kids.push(drawVis(ins.vis));
+    if (ins.sub) kids.push(h('p', { class: 'sb', text: ins.sub }));
+    return h('div', { class: 'card' }, kids);
+  }
+
+  function drawVis(v) {
+    var i, max, el;
+    if (v.type === 'hours') {
+      max = Math.max.apply(null, v.values.concat([1]));
+      var bars = h('div', { class: 'hrs', role: 'img', 'aria-label': 'Minutes on X by hour of the day' });
+      for (i = 0; i < 24; i++) {
+        el = document.createElement('i');
+        el.style.height = Math.max(2, Math.round(v.values[i] / max * 40)) + 'px';
+        if (i === v.peak) el.className = 'pk';
+        bars.appendChild(el);
+      }
+      return h('div', {}, [bars, h('div', { class: 'axis' }, ['12a', '6a', '12p', '6p', '12a'].map(function (t) { return h('span', { text: t }); }))]);
+    }
+    if (v.type === 'split') {
+      var total = sum(v.parts.map(function (p) { return p[0]; })) || 1;
+      var bar = h('div', { class: 'split', role: 'img', 'aria-label': 'Share of time by feed' });
+      var legend = h('div', { class: 'legend' });
+      v.parts.forEach(function (p) {
+        if (p[0] <= 0) return;
+        el = document.createElement('i');
+        el.style.flexGrow = String(p[0]);
+        el.style.background = p[2];
+        bar.appendChild(el);
+        var sw = document.createElement('b');
+        sw.style.background = p[2];
+        legend.appendChild(h('span', {}, [sw, document.createTextNode(p[1] + ' ' + pct(p[0], total) + '%')]));
+      });
+      return h('div', { class: 'cards' }, [bar, legend]);
+    }
+    if (v.type === 'days') {
+      max = Math.max.apply(null, v.days.map(function (d) { return d.sec; }).concat([1]));
+      var chart = h('div', { class: 'week', role: 'img', 'aria-label': 'Minutes of X per day' });
+      v.days.forEach(function (d) {
+        el = document.createElement('i');
+        el.style.height = Math.max(2, Math.round(d.sec / max * 48)) + 'px';
+        chart.appendChild(h('div', { class: 'day' + (d.x ? ' x' : '') }, [h('span', { text: String(Math.round(d.sec / 60)) }), el, h('span', { text: d.label })]));
+      });
+      return chart;
+    }
+    return h('div');
+  }
+
+  function todayLine() {
+    var T = sday(state.day);
+    return h('p', { class: 'today', text: 'Today: ' + plural(Math.max(1, T.opens), 'visit') + ' · ' + plural(T.seen, 'post') +
+      ' seen · ' + plural(T.act.like || 0, 'like') + ' · ' + plural(T.act.post || 0, 'post or reply', 'posts or replies') + ' sent' });
+  }
+
+  function buildInsightsScreen() {
+    var all = buildInsights().sort(function (a, b) { return b.score - a.score; });
+    return [h('div', { class: 'cap', text: 'Your patterns' }),
+      h('p', { class: 'note', text: 'Worked out on this phone from how you use X. Nothing leaves it.' }),
+      h('div', { class: 'cards' }, all.map(function (x) { return insightCard(x, ''); })),
+      h('button', { class: 'btn', type: 'button', text: 'Back', onclick: function () { show('settings'); } })];
   }
 
   // Colour for the stretch of the day from a to b seconds. A block that
@@ -1421,6 +1987,7 @@
     var kids = m === 'setup' ? buildSetup()
       : m === 'gate' ? buildGate()
       : m === 'week' ? buildWeek()
+      : m === 'insights' ? buildInsightsScreen()
       : m === 'checkpoint' ? buildCheckpoint(arg)
       : m === 'lock' ? buildLock()
       : m === 'settings' ? buildSettings()
@@ -1487,7 +2054,7 @@
       big,
       h('div', { class: 'cap', text: 'Opening X' }),
       h('p', { class: 'txt', text: Math.ceil(remainingSec() / 60) + ' min left today. What are you here for?' }),
-      h('button', { class: 'btn ghost', type: 'button', text: 'Not now', onclick: function () { show('bye'); } })
+      h('button', { class: 'btn ghost', type: 'button', text: 'Not now', onclick: function () { bump('notNow'); show('bye'); } })
     ];
   }
 
@@ -1509,8 +2076,11 @@
   }
 
   function buildWeek() {
+    var best = buildInsights().filter(function (x) { return ['trend', 'feeds', 'peak', 'late', 'checkins', 'limit'].indexOf(x.id) >= 0; })
+      .sort(function (a, b) { return b.score - a.score; })[0];
     return [h('div', { class: 'cap', text: 'Your week on X' })]
       .concat(weekView(lastDays(7, false)))
+      .concat(best ? [insightCard(best, 'Pattern of the week')] : [])
       .concat([h('button', {
         class: 'btn', type: 'button', text: 'OK',
         onclick: function () { state.weekSeen = state.day; save(); show(null); }
@@ -1530,19 +2100,22 @@
     go.addEventListener('click', function () {
       if (go.disabled) return;
       state.ackCp = Math.max(state.ackCp, cp);
+      bump('ci', 'go');
       save();
       show(null);
     });
     overlayTick = upd;
     upd();
     flashBar();
-    var big = h('div', { class: 'big', text: String(gone) });
+    var big = h('div', { class: 'big mid', text: String(gone) });
     big.style.color = ZONES[zoneAt(Math.min(state.usedSec, budgetSec()))];
     return [
       big,
       h('div', { class: 'cap', text: 'minutes gone' }),
       h('p', { class: 'txt', text: left + ' min left today. Is this still useful, or just scrolling?' }),
-      h('button', { class: 'btn', type: 'button', text: 'I’m done', onclick: function () { save(); show('bye'); } }),
+      insightCard(pickInsight()),
+      todayLine(),
+      h('button', { class: 'btn', type: 'button', text: 'I’m done', onclick: function () { bump('ci', 'done'); save(); show('bye'); } }),
       go,
       h('p', { class: 'note', text: 'Your clock is paused while this screen is up.' })
     ];
@@ -1565,6 +2138,8 @@
       state.extraSec = Math.max(state.extraSec, state.usedSec - state.limitMin * 60) + STEP;
       state.extCount += 1;
       state.ackCp = Math.floor(state.usedSec / STEP);
+      sday(state.day).ext.push(Math.floor(nowMin()));
+      saveStats();
       save();
       show(null);
       render();
@@ -1576,6 +2151,7 @@
     return [
       cap,
       h('p', { class: 'txt', text: 'You have used your ' + state.limitMin + ' minutes of X for today. It opens again tomorrow.' }),
+      insightCard(pickInsight()),
       more,
       h('p', { class: 'note', text: state.extCount
         ? 'Extra time taken today: ' + state.extCount + ' × 5 min. The wait gets longer each time.'
@@ -1810,6 +2386,7 @@
       .concat([
         h('p', { class: 'note', text: 'Used today: ' + Math.floor(state.usedSec / 60) + ' min' +
           (state.extCount ? ' · extra time taken ' + state.extCount + '×' : '') + ' · v' + VERSION }),
+        h('button', { class: 'btn ghost', type: 'button', text: 'See your patterns', onclick: function () { show('insights'); } }),
         reportButton(),
         updateButton(),
         h('button', {
@@ -1881,6 +2458,7 @@
 
   function startPeek(el) {
     peek = { el: el };
+    bump('peek');
     try { if (navigator.vibrate) navigator.vibrate(30); } catch (e) {}
     updatePeek();
     render();
@@ -2017,6 +2595,7 @@
     // the opening, check-in, summary and goodbye screens do not.
     if (!locked && visible && (!mode || mode === 'settings')) {
       state.usedSec = Math.min(state.usedSec + step, budgetSec());
+      try { track(step); } catch (e) {}
       dirty++;
       locked = state.usedSec >= budgetSec();
     }
@@ -2031,7 +2610,12 @@
 
     var cp = Math.floor(state.usedSec / STEP);
     if (locked) {
-      if (mode !== 'lock') { save(); show('lock'); }
+      if (mode !== 'lock') {
+        var ld = sday(state.day);
+        if (ld.lock < 0) { ld.lock = Math.floor(nowMin()); saveStats(); }
+        save();
+        show('lock');
+      }
     } else {
       if (mode === 'lock') show(null);
       if (!mode) {
@@ -2051,6 +2635,7 @@
       scanTimer = 0;
       try { scanVideos(); } catch (e) {}
       try { scanAds(); } catch (e1) {}
+      try { scanSeen(); } catch (e10) {}
       try { scanSpaces(); } catch (e3) {}
       try { scanTabs(); } catch (e4) {}
       try { scanCarousels(); } catch (e7) {}
@@ -2079,11 +2664,14 @@
         loadState().then(tick, noop);
       } else {
         hiddenAt = Date.now();
+        sess = null;
+        try { saveStats(); } catch (e) {}
         endPeek();
         save();
       }
     });
-    window.addEventListener('pagehide', save);
+    window.addEventListener('pagehide', function () { save(); try { saveStats(); } catch (e) {} });
+    listenForActions();
     listenForPress();
     listenForNav();
 

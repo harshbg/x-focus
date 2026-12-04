@@ -8,6 +8,7 @@ X (x.com) for one phone, made deliberately less fun:
 - a 3-second pause every time X is opened
 - a full-screen check-in every 5 minutes that holds for one minute
 - a weekly summary of minutes used and extra time taken
+- an insight at every check-in, different each time, from usage tracked on the phone only (hour of day, visits, feeds, posts seen, likes and replies, check-in answers); all of them under "See your patterns" in settings
 - a small daily allowance for seeing a post in colour: hold a finger on its picture
 - three buttons at the bottom (Home, Following, the first pinned list) replace X's bar and the scrolling tab strip; Search, Notifications and Chat are in the settings screen
 - no Spaces, Grok or Premium upsells
@@ -58,6 +59,10 @@ node test/test.js
 
 ```bash
 node test/test-app.js
+```
+
+```bash
+node test/test-insights.js
 ```
 
 The script has not been tested automatically against the real x.com, whose markup changes; selectors that stop matching fail quietly (nothing is hidden) rather than breaking the page.

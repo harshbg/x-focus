@@ -23,7 +23,7 @@ for(var i=0;i<30;i++){
   var media = i%3===0
    ? '<div class="mwrap"><div style="padding-bottom:56%;position:relative"><div style="position:absolute;inset:0"><div data-testid="videoPlayer" style="height:100%;background:#000"><div data-testid="videoComponent"><video muted playsinline></video></div><span>0:32</span></div></div></div></div>'
    : i%3===1 ? '<div class="mwrap"><a href="/u/status/'+i+'/photo/1"><div class="ph" data-testid="tweetPhoto"><img alt="" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></div></a></div>' : '';
-  tl.insertAdjacentHTML('beforeend','<div data-testid="cellInnerDiv" id="c'+i+'"><article><div data-testid="User-Name"><a href="/u">User '+i+'</a> <time>2h</time></div><div data-testid="tweetText">Post number '+i+' with some useful text.</div>'+media+'<div role="group"><button>Reply</button><button>Like</button></div></article></div>');
+  tl.insertAdjacentHTML('beforeend','<div data-testid="cellInnerDiv" id="c'+i+'"><article><div data-testid="User-Name"><a href="/u">User '+i+'</a> <a href="/u/status/'+(1000+i)+'"><time>2h</time></a></div><div role="group"><button data-testid="like">Like</button></div><div data-testid="tweetText">Post number '+i+' with some useful text.</div>'+media+'<div role="group"><button>Reply</button><button>Like</button></div></article></div>');
 }
 
 document.getElementById('c4').insertAdjacentHTML('afterend','<div data-testid="cellInnerDiv" id="ad1"><div data-testid="placementTracking"><article><div data-testid="User-Name"><a href="/b">Brand</a></div><div data-testid="tweetText">Buy our thing now</div><div class="ph" data-testid="tweetPhoto"><img alt="" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></div><div role="group"><button>Like</button></div></article></div></div>');
