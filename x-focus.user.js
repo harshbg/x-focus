@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X Focus
 // @namespace    x-focus
-// @version      2.8.0
+// @version      2.8.1
 // @description  X without video or ads, in greyscale, with a daily time budget and a check-in every 5 minutes.
 // @match        https://x.com/*
 // @match        https://mobile.x.com/*
@@ -25,7 +25,7 @@
   if (window.__xFocusOn) return;
   window.__xFocusOn = true;
 
-  var VERSION = '2.8.0';
+  var VERSION = '2.8.1';
 
   // Present only inside the X Focus Android app.
   var NATIVE = null;
@@ -2626,13 +2626,15 @@
     return L.join('\n');
   }
 
-  function reportButton() {
-    var b = h('button', { class: 'btn ghost', type: 'button', text: 'Copy page details for Claude' });
+  // A button that copies text for pasting into the chat, with a fallback
+  // when the clipboard is refused: the text is shown selected below it.
+  function copyButton(label, label2, makeText) {
+    var b = h('button', { class: 'btn ghost', type: 'button', text: label });
     b.addEventListener('click', function () {
-      var text = pageReport();
-      var box = h('textarea', { class: 'dump', readonly: '', 'aria-label': 'Page details' });
+      var text = makeText();
+      var box = b.nextSibling && b.nextSibling.className === 'dump' ? b.nextSibling : h('textarea', { class: 'dump', readonly: '', 'aria-label': label2 });
       box.value = text;
-      b.parentNode.insertBefore(box, b.nextSibling);
+      if (!box.parentNode) b.parentNode.insertBefore(box, b.nextSibling);
       function done(ok) {
         b.textContent = ok ? 'Copied. Paste it into the chat' : 'Select the text below and copy it';
       }
@@ -2650,6 +2652,24 @@
       fallback();
     });
     return b;
+  }
+
+  function reportButton() {
+    return copyButton('Copy page details for Claude', 'Page details', pageReport);
+  }
+
+  // Everything the analytics and the experiment have recorded: numbers only,
+  // no posts or names apart from the pinned list's.
+  function dataExport() {
+    try { saveStats(); } catch (e) {}
+    var out = { kind: 'x-focus-data', v: 1, version: VERSION, exported: new Date().toString(),
+      tzOffsetMin: new Date().getTimezoneOffset(), state: normalize(state),
+      stats: { days: stats.days, exp: stats.exp || null } };
+    return 'X Focus data for Claude\n' + JSON.stringify(out);
+  }
+
+  function dataButton() {
+    return copyButton('Copy my data for Claude', 'Usage data', dataExport);
   }
 
   // In the app: fetch the newest script now instead of waiting for the daily check.
@@ -2743,6 +2763,7 @@
           (state.extCount ? ' · extra time taken ' + state.extCount + '×' : '') + ' · v' + VERSION }),
         h('button', { class: 'btn ghost', type: 'button', text: 'Your stats and patterns', onclick: function () { show('insights'); } }),
         h('button', { class: 'btn ghost', type: 'button', text: 'Experiment: what works best', onclick: function () { show('experiment'); } }),
+        dataButton(),
         reportButton(),
         updateButton(),
         h('button', {

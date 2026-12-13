@@ -50,6 +50,16 @@ After a build that changes the app shell, copy the new `x-focus.apk` to `dist/` 
 
 The build signs with `android/signing.jks`, which is not in this repository. Keep your copy: an APK signed with a different key will not install over the existing app.
 
+## Analysing the experiment
+
+In the app: settings, **Copy my data for Claude**. Save what it copies to a file, then:
+
+```bash
+python3 tools/analyze.py export.txt
+```
+
+It prints each card's success rate with a 90% range, the chance each is best and beats no card, how check-ins ended, individual cards, time of day, first vs later check-ins, week-by-week (novelty), how many more check-ins are needed, and daily usage before and during the experiment.
+
 ## Tests
 
 `test/` drives the script against a mock page shaped like X's mobile layout, in headless Chromium with Playwright.

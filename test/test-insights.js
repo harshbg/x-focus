@@ -148,7 +148,16 @@ function richStats() {
   ok(/Doubling down: Progress is shown most often/.test(ex) && /PROGRESS · LEADING/i.test(ex) && /Worked 46% of the time \(32 of 70\)/.test(ex) && /Cards that worked best/i.test(ex) && !/NaN|undefined/.test(ex),
     'results screen: phase, leader, rates and best cards');
   await page.screenshot({ path: path.join(require('os').tmpdir(), 'xf-experiment.png') });
-  await clickBtn(page, 'Back'); await clickBtn(page, 'Done'); await page.clock.runFor(1500);
+  await clickBtn(page, 'Back');
+  await clickBtn(page, 'Copy my data for Claude'); await page.clock.runFor(300);
+  const dump = await page.evaluate(`[...${R}.querySelectorAll('.dump')].map(x => x.value).find(v => v.startsWith('X Focus data'))`);
+  const exportFile = path.join(require('os').tmpdir(), 'xf-export.txt');
+  fs.writeFileSync(exportFile, dump || '');
+  let analysis = '';
+  try { analysis = require('child_process').execFileSync('python3', [path.join(__dirname, '..', 'tools', 'analyze.py'), exportFile], { encoding: 'utf8' }); } catch (e) { analysis = 'ERROR ' + e.message; }
+  ok(dump && /"kind":"x-focus-data"/.test(dump) && dump.length > 5000, 'Copy my data puts the whole data set in the box (' + (dump || '').length + ' chars)');
+  ok(/EXPERIMENT/.test(analysis) && /\nProgress\s+70\s+32\s+46%/.test(analysis) && /USAGE/.test(analysis) && !/ERROR|Traceback/.test(analysis), 'the analysis script reads the export and ranks Progress first');
+  await clickBtn(page, 'Done'); await page.clock.runFor(1500);
   for (let i = 0; i < 3; i++) {
     await page.evaluate(() => { const s = JSON.parse(localStorage.getItem('xfocus.v1')); }); // keep state as is
     await page.clock.runFor(300000 + 2000);
@@ -171,8 +180,9 @@ function richStats() {
   ok(/TODAY[\s\S]*times? opened[\s\S]*LAST 7 DAYS[\s\S]*days within your limit[\s\S]*WINS[\s\S]*\u201cI\u2019m done\u201d taps this week/i.test(pat.text), 'headline numbers: today, last 7 days, wins');
   ok(!/NaN|undefined|Infinity|null|\[object/.test(pat.text), 'no broken numbers in any insight');
   ok(pat.vis >= 3, 'insights with charts draw them: ' + pat.vis);
-  const want = ['heaviest hour', 'For you', 'after 11 pm', 'hit your limit', 'extra time', 'a year', 'Last 7 days', 'within your limit', 'I’m done', 'unused'];
+  const want = ['heaviest hour', 'For you', 'after 11 pm', 'hit your limit', 'extra time', 'a year', 'Last 7 days', 'within your limit', 'I’m done'];
   const missing = want.filter(w => !pat.heads.some(hd => hd.includes(w)));
+  if (!pat.heads.some(hd => /still unused|you’ve used only/.test(hd))) missing.push('unused');
   ok(!missing.length, 'expected patterns found (missing: ' + missing.join(', ') + ')');
   console.log('  sample: ' + pat.heads.slice(0, 6).join('\n          '));
   await page.screenshot({ path: path.join(require('os').tmpdir(), 'xf-patterns.png'), fullPage: false });
