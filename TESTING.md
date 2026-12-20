@@ -12,6 +12,23 @@ The automated tests use a mock of X. This is how to check the script against the
 4. Clone this repository on the computer and start a Claude session there with Chrome connected: the Claude desktop app (Code) on the cloned folder, or Claude Code in a terminal in that folder with Chrome enabled (`/chrome`).
 5. Ask it to test X Focus in Chrome following TESTING.md.
 
+### On a Mac
+
+- Git: if `git` is missing, Terminal offers to install the command line tools; or run `xcode-select --install`.
+- Clone into your home folder:
+  ```bash
+  git clone https://github.com/harshbg/x-focus.git ~/x-focus
+  ```
+- The session: open the Claude desktop app for Mac, go to Code, and pick the `~/x-focus` folder. Or, in Terminal, `cd ~/x-focus` and start `claude`, then turn on Chrome with `/chrome`.
+- The local file for the dev loop below is `file:///Users/<your Mac user name>/x-focus/x-focus.user.js`.
+- The automated tests need Node.js (`brew install node`, or the installer from nodejs.org), then once in `~/x-focus`:
+  ```bash
+  npm install playwright
+  ```
+  ```bash
+  npx playwright install chromium
+  ```
+
 The timer also runs in Chrome, with its own daily budget separate from the phone's. Set a generous limit there.
 
 ## Trying a change before pushing it
