@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X Focus
 // @namespace    x-focus
-// @version      2.9.1
+// @version      2.9.2
 // @description  X without video or ads, in greyscale, with a daily time budget and a check-in every 5 minutes.
 // @match        https://x.com/*
 // @match        https://mobile.x.com/*
@@ -25,7 +25,7 @@
   if (window.__xFocusOn) return;
   window.__xFocusOn = true;
 
-  var VERSION = '2.9.1';
+  var VERSION = '2.9.2';
 
   // Present only inside the X Focus Android app.
   var NATIVE = null;
@@ -1845,10 +1845,12 @@
   // pill's text ("+258 After Hours with ..."), or a label X gives the pill.
   var CHIP = /^\+\s?\d[\d.,]*[KkMm]?(\s|$)/;
   var LIVE_LABEL = /\b(is hosting|listening|broadcast|live audio)\b|^space\b/i;
+  // Also the pill without a count: "@someone is live", "is hosting", "listening".
+  var LIVE_TEXT = /\b(is live|is hosting|listening)\b/i;
   function isChip(el) {
     if (el.childElementCount) return false;
     var t = (el.textContent || '').trim();
-    return t.length < 140 && CHIP.test(t);
+    return t.length < 140 && (CHIP.test(t) || LIVE_TEXT.test(t));
   }
   function liveCandidates(root) {
     var out = [], els = root.querySelectorAll('span, div[dir], [aria-label]');

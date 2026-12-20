@@ -87,11 +87,11 @@ const flat = s => (s || '').replace(/\n/g, ' ');
     const err = document.querySelector('#err1 [data-xf-video]'), h = id => document.getElementById(id).getBoundingClientRect().height;
     return { errMarked: !!err, errLabel: err && getComputedStyle(err, '::before').content, errH: err && err.getBoundingClientRect().height,
       errText: document.querySelector('#err1 [data-testid=tweetText]').getBoundingClientRect().height > 0,
-      live2: h('live2'), ad3: document.querySelector('#ad3 article').hasAttribute('data-xf-ad'), ad3Label: getComputedStyle(document.querySelector('#ad3 article'), '::before').content,
+      live2: h('live2'), live3: h('live3'), ad3: document.querySelector('#ad3 article').hasAttribute('data-xf-ad'), ad3Label: getComputedStyle(document.querySelector('#ad3 article'), '::before').content,
       namedAd: !document.querySelector('#c6 article').hasAttribute('data-xf-ad') && h('c6') > 50 };
   });
   ok(nx.errMarked && /Video hidden/.test(nx.errLabel) && nx.errH < 60 && nx.errText, 'X\'s "media could not be played" box becomes the Video hidden strip ' + JSON.stringify(nx));
-  ok(nx.live2 === 0, 'live bar whose count and title share one text is hidden');
+  ok(nx.live2 === 0 && nx.live3 === 0, 'live bars are hidden: count and title in one text, and "@someone is live" with no count');
   ok(nx.ad3 && /Ad hidden/.test(nx.ad3Label) && nx.namedAd, 'an ad labelled in the name row is hidden; someone named "Ad" is not');
   const aud = await page.evaluate(async () => { const a = document.createElement('audio'); try { await a.play(); return 'played'; } catch (e) { return e.name; } });
   ok(aud === 'NotAllowedError', 'audio (Spaces) cannot play');
