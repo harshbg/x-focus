@@ -60,6 +60,10 @@ python3 tools/analyze.py export.txt
 
 It prints each card's success rate with a 90% range, the chance each is best and beats no card, how check-ins ended, individual cards, time of day, first vs later check-ins, week-by-week (novelty), how many more check-ins are needed, and daily usage before and during the experiment.
 
+## Testing on the real X
+
+See TESTING.md: a Claude session on your computer drives your own signed-in Chrome (Claude in Chrome plus Violentmonkey). CLAUDE.md tells any Claude session how the project works and how to ship a change.
+
 ## Tests
 
 `test/` drives the script against a mock page shaped like X's mobile layout, in headless Chromium with Playwright.

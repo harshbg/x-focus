@@ -135,6 +135,8 @@ const flat = s => (s || '').replace(/\n/g, ' ');
 
   // settings shortcuts open X's pages; a button pressed away from Home loads Home, then the tab
   ({ ctx, page } = await open({ limitMin: 30, day: today(), usedSec: 100, weekSeen: today(), ts: Date.now() }));
+  const hook = await page.evaluate(() => { document.dispatchEvent(new Event('xfocus:report')); return document.documentElement.getAttribute('data-xf-report') || ''; });
+  ok(hook.startsWith('X Focus 2.') && hook.includes('== posts on screen'), 'the xfocus:report event puts the page details on <html>');
   await page.evaluate(`${R}.querySelector('.main').click()`);
   await Promise.all([page.waitForURL('**/i/chat'), clickBtn(page, 'Chat')]);
   await page.clock.runFor(5000);

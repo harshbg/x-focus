@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X Focus
 // @namespace    x-focus
-// @version      2.9.0
+// @version      2.9.1
 // @description  X without video or ads, in greyscale, with a daily time budget and a check-in every 5 minutes.
 // @match        https://x.com/*
 // @match        https://mobile.x.com/*
@@ -25,7 +25,7 @@
   if (window.__xFocusOn) return;
   window.__xFocusOn = true;
 
-  var VERSION = '2.9.0';
+  var VERSION = '2.9.1';
 
   // Present only inside the X Focus Android app.
   var NATIVE = null;
@@ -3112,6 +3112,13 @@
     listenForActions();
     listenForPress();
     listenForNav();
+    // For testing from a browser session: dispatch "xfocus:report" on the
+    // document and read the page details from <html data-xf-report>.
+    document.addEventListener('xfocus:report', function () {
+      try { document.documentElement.setAttribute('data-xf-report', pageReport()); } catch (e) {
+        document.documentElement.setAttribute('data-xf-report', 'report failed: ' + e.message);
+      }
+    });
 
     setInterval(tick, 1000);
     setInterval(function () {
