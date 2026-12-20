@@ -29,7 +29,7 @@ const ok = (c, m) => console.log((c ? 'PASS ' : 'FAIL ') + m);
   await page.clock.runFor(7000);
   const nat = await page.evaluate(() => ({ native: JSON.parse(window.XFocusNative._store['xfocus.v1'] || 'null'), ls: localStorage.getItem('xfocus.v1') }));
   ok(nat.native && nat.native.limitMin === 30 && nat.native.usedSec >= 5, 'state saved through the native bridge ' + JSON.stringify(nat.native));
-  ok(await page.evaluate(() => document.querySelectorAll('[data-xf-video]').length) === 10, 'video stubs in app mode');
+  ok(await page.evaluate(() => document.querySelectorAll('[data-xf-video]').length) === 11, 'video stubs in app mode');
   // "I'm done" calls native close
   await page.evaluate(() => { const s = JSON.parse(window.XFocusNative._store['xfocus.v1']); });
   await page.clock.runFor(300000);

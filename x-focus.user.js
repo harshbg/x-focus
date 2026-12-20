@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         X Focus
 // @namespace    x-focus
-// @version      2.8.1
+// @version      2.9.0
 // @description  X without video or ads, in greyscale, with a daily time budget and a check-in every 5 minutes.
 // @match        https://x.com/*
 // @match        https://mobile.x.com/*
@@ -25,7 +25,7 @@
   if (window.__xFocusOn) return;
   window.__xFocusOn = true;
 
-  var VERSION = '2.8.1';
+  var VERSION = '2.9.0';
 
   // Present only inside the X Focus Android app.
   var NATIVE = null;
@@ -1841,22 +1841,32 @@
   }
 
   // The live Spaces bar: pills with a listener count such as "+381" or "+2.6K".
-  var CHIP = /^\+\d[\d.,]*[KkMm]?$/;
-  function hasChip(el) {
-    var spans = el.querySelectorAll('span');
-    for (var i = 0; i < spans.length && i < 200; i++) {
-      if (!spans[i].childElementCount && CHIP.test((spans[i].textContent || '').trim())) return true;
-    }
-    return false;
+  // A listener count such as "+258" or "+2.6K", alone or at the start of the
+  // pill's text ("+258 After Hours with ..."), or a label X gives the pill.
+  var CHIP = /^\+\s?\d[\d.,]*[KkMm]?(\s|$)/;
+  var LIVE_LABEL = /\b(is hosting|listening|broadcast|live audio)\b|^space\b/i;
+  function isChip(el) {
+    if (el.childElementCount) return false;
+    var t = (el.textContent || '').trim();
+    return t.length < 140 && CHIP.test(t);
   }
+  function liveCandidates(root) {
+    var out = [], els = root.querySelectorAll('span, div[dir], [aria-label]');
+    for (var i = 0; i < els.length; i++) {
+      var el = els[i];
+      var label = el.getAttribute('aria-label');
+      if ((label && LIVE_LABEL.test(label) && el.matches('[role="button"], [role="link"], a, button')) || isChip(el)) out.push(el);
+    }
+    return out;
+  }
+  function hasChip(el) { return liveCandidates(el).length > 0; }
   function scanLiveBar() {
-    if (!state.clean) return;
+    if (!state.clean || window.location.pathname !== '/home') return;
     var home = homeTablist();
-    var spans = document.querySelectorAll('span');
+    var spans = liveCandidates(document.body);
     for (var i = 0; i < spans.length; i++) {
       var sp = spans[i];
-      if (sp.childElementCount || !CHIP.test((sp.textContent || '').trim())) continue;
-      if (sp.closest('article, [data-xf-spacecell], [data-testid="tweetText"]')) continue;
+      if (sp === host || sp.closest('article, [data-xf-spacecell], [data-testid="tweetText"], [role="tablist"] [role="tab"]')) continue;
       var cur = sp;
       for (var n = 0; n < 14; n++) {
         var p = cur.parentElement;
@@ -1949,7 +1959,33 @@
     return cur;
   }
 
+  // X's box for a video that cannot load (as it never can here): "The media
+  // could not be played." with a Reload button.
+  var MEDIA_ERROR = /media could not be played|could not play this (video|media)|video (is )?unavailable/i;
+  function hasVideo(el) { return !!el.querySelector(VIDEO_SEL) || MEDIA_ERROR.test(el.textContent || ''); }
+
+  function scanMediaErrors() {
+    var arts = document.querySelectorAll('article');
+    for (var i = 0; i < arts.length; i++) {
+      var art = arts[i];
+      if (!MEDIA_ERROR.test(art.textContent || '')) continue;
+      var walker = document.createTreeWalker(art, NodeFilter.SHOW_TEXT, null), node;
+      while ((node = walker.nextNode())) {
+        if (!MEDIA_ERROR.test(node.nodeValue || '')) continue;
+        var el = node.parentElement;
+        if (!el || el.closest('[data-xf-video], [data-testid="tweetText"]')) continue;
+        // Up to the element that also holds the Reload button, then out to the whole media box.
+        var box = el;
+        while (box.parentElement && box.parentElement !== art && !box.querySelector('button, [role="button"]')) box = box.parentElement;
+        if (box.parentElement === art && !box.querySelector('button, [role="button"]')) box = el;
+        mediaWrapper(box).setAttribute('data-xf-video', '');
+        markPost(box);
+      }
+    }
+  }
+
   function scanVideos() {
+    try { scanMediaErrors(); } catch (e) {}
     var nodes = document.querySelectorAll(VIDEO_SEL);
     var i, el;
     for (i = 0; i < nodes.length; i++) {
@@ -1968,7 +2004,7 @@
     var marked = document.querySelectorAll('[data-xf-video], [data-xf-vpost]');
     for (i = 0; i < marked.length; i++) {
       el = marked[i];
-      if (!el.querySelector(VIDEO_SEL)) {
+      if (!hasVideo(el)) {
         el.removeAttribute('data-xf-video');
         el.removeAttribute('data-xf-vpost');
       }
@@ -1985,13 +2021,15 @@
   function isAd(cell, art) {
     var track = art.closest('[data-testid="placementTracking"]');
     if (track && cell.contains(track)) return true;
-    var spans = art.querySelectorAll('span');
+    // The "Ad" label: anywhere in the post except its text, links (a name like
+    // "Ad" is a link) and the repost line.
+    var spans = cell.querySelectorAll('span, div[dir]');
     for (var i = 0; i < spans.length; i++) {
       var s = spans[i];
       if (s.childElementCount) continue;
-      var t = s.textContent;
-      if (t !== 'Ad' && t !== 'Promoted') continue;
-      if (s.closest('[data-testid="tweetText"], [data-testid="User-Name"], [data-testid="socialContext"], a')) continue;
+      var t = (s.textContent || '').trim();
+      if (t !== 'Ad' && t !== 'Promoted' && t !== 'Sponsored') continue;
+      if (s.closest('[data-testid="tweetText"], [data-testid="socialContext"], a, [role="link"]')) continue;
       return true;
     }
     return false;
@@ -2608,6 +2646,27 @@
       if (el.tagName === 'ARTICLE' || el.tagName === 'svg') return;
       for (var c = el.firstElementChild; c; c = c.nextElementSibling) walk(c, d + 1);
     })(col, 0);
+    L.push('== live bar candidates');
+    liveCandidates(document.body).slice(0, 6).forEach(function (el) {
+      if (el.closest('article')) return;
+      for (var e2 = el, n2 = 0; e2 && e2 !== document.body && n2 < 12; e2 = e2.parentElement, n2++) L.push(new Array(n2 + 1).join(' ') + describe(e2));
+      L.push('--');
+    });
+    L.push('== posts on screen');
+    var shown = 0;
+    [].slice.call(document.querySelectorAll('article')).forEach(function (art) {
+      var r = art.getBoundingClientRect();
+      if (shown >= 3 || r.bottom < barH || r.top > window.innerHeight) return;
+      shown++;
+      var lines = 0;
+      (function walk(el, dd) {
+        if (lines++ > 140) return;
+        L.push(new Array(dd + 1).join(' ') + describe(el));
+        if (el.tagName === 'svg') return;
+        for (var c = el.firstElementChild; c; c = c.nextElementSibling) walk(c, dd + 1);
+      })(art.closest('[data-testid="cellInnerDiv"]') || art, 0);
+      L.push('--');
+    });
     L.push('== fixed things near the bottom');
     if (document.elementsFromPoint) {
       var seen = new Set();

@@ -49,7 +49,7 @@ const flat = s => (s || '').replace(/\n/g, ' ');
   await page.evaluate(() => window.scrollTo(0, 900)); await page.clock.runFor(2000);
   ok(await page.evaluate(() => document.getElementById('hdr').getBoundingClientRect().top) === lay.h, 'sticky header sits under bar after scroll');
   const vid = await page.evaluate(() => { const m = [...document.querySelectorAll('[data-xf-video]')]; const c0 = document.getElementById('c0'); return { n: m.length, cls: m[0] && m[0].className, h: m[0] && m[0].getBoundingClientRect().height, textVisible: c0.querySelector('[data-testid=tweetText]').getBoundingClientRect().height > 0, photoVisible: document.querySelector('#c1 .ph').getBoundingClientRect().height }; });
-  ok(vid.n === 10 && vid.cls === 'mwrap' && vid.h < 50 && vid.textVisible && vid.photoVisible === 180, 'videos collapsed to stub, text+photos kept');
+  ok(vid.n === 11 && vid.cls === 'mwrap' && vid.h < 50 && vid.textVisible && vid.photoVisible === 180, 'videos collapsed to stub, text+photos kept');
   const ads = await page.evaluate(() => { const a = id => { const art = document.querySelector('#' + id + ' article'); return { marked: art.hasAttribute('data-xf-ad'), h: art.getBoundingClientRect().height, label: getComputedStyle(art, '::before').content, shown: [...art.children].filter(c => c.getBoundingClientRect().height > 0).length }; }; return { ad1: a('ad1'), ad2: a('ad2'), c8: a('c8') }; });
   ok(ads.ad1.marked && ads.ad2.marked && ads.ad1.h < 50 && ads.ad2.h < 50 && ads.ad1.shown === 0 && ads.ad2.shown === 0 && /Ad hidden/.test(ads.ad1.label) && !ads.c8.marked && ads.c8.shown > 0, 'ads become an empty dotted "Ad hidden" box; a post that only mentions Ad is kept ' + JSON.stringify(ads));
   const navInfo = await page.evaluate(`({ xbar: getComputedStyle(document.querySelector('[data-testid=BottomBar]')).display, nav: !${R}.querySelector('.nav').hidden, labels: [...${R}.querySelectorAll('.nav button span')].map(x => x.textContent), on: [...${R}.querySelectorAll('.nav button')].findIndex(b => b.classList.contains('on')), navTop: ${R}.querySelector('.nav').getBoundingClientRect().top, ih: innerHeight, pb: getComputedStyle(document.body).paddingBottom })`);
@@ -83,6 +83,16 @@ const flat = s => (s || '').replace(/\n/g, ' ');
   await page.evaluate(`[...${R}.querySelectorAll('.nav button')][0].click()`); await page.clock.runFor(1200);
   const sp = await page.evaluate(() => ({ card: getComputedStyle(document.querySelector('#c5 [data-testid="card.wrapper"]'), '::before').content, cardKids: [...document.querySelector('#c5 [data-testid="card.wrapper"]').children].filter(c => c.getBoundingClientRect().height > 0).length, text: document.querySelector('#c5 [data-testid=tweetText]').getBoundingClientRect().height > 0, bar: document.getElementById('spacebar').getBoundingClientRect().height, live: document.getElementById('livebar').getBoundingClientRect().height, one: document.getElementById('onebar').getBoundingClientRect().height }));
   ok(/Space hidden/.test(sp.card) && sp.cardKids === 0 && sp.text && sp.bar === 0 && sp.live === 0 && sp.one === 0, 'Spaces: card becomes a stub, live bar without Space links removed too ' + JSON.stringify(sp));
+  const nx = await page.evaluate(() => {
+    const err = document.querySelector('#err1 [data-xf-video]'), h = id => document.getElementById(id).getBoundingClientRect().height;
+    return { errMarked: !!err, errLabel: err && getComputedStyle(err, '::before').content, errH: err && err.getBoundingClientRect().height,
+      errText: document.querySelector('#err1 [data-testid=tweetText]').getBoundingClientRect().height > 0,
+      live2: h('live2'), ad3: document.querySelector('#ad3 article').hasAttribute('data-xf-ad'), ad3Label: getComputedStyle(document.querySelector('#ad3 article'), '::before').content,
+      namedAd: !document.querySelector('#c6 article').hasAttribute('data-xf-ad') && h('c6') > 50 };
+  });
+  ok(nx.errMarked && /Video hidden/.test(nx.errLabel) && nx.errH < 60 && nx.errText, 'X\'s "media could not be played" box becomes the Video hidden strip ' + JSON.stringify(nx));
+  ok(nx.live2 === 0, 'live bar whose count and title share one text is hidden');
+  ok(nx.ad3 && /Ad hidden/.test(nx.ad3Label) && nx.namedAd, 'an ad labelled in the name row is hidden; someone named "Ad" is not');
   const aud = await page.evaluate(async () => { const a = document.createElement('audio'); try { await a.play(); return 'played'; } catch (e) { return e.name; } });
   ok(aud === 'NotAllowedError', 'audio (Spaces) cannot play');
   const play = await page.evaluate(async () => { const v = document.querySelector('video'); try { await v.play(); return 'played'; } catch (e) { return e.name; } });
@@ -112,7 +122,7 @@ const flat = s => (s || '').replace(/\n/g, ' ');
   await page.evaluate(`[...${R}.querySelectorAll('button')].find(b => b.textContent.startsWith('Copy page details')).click()`);
   await page.clock.runFor(500);
   const dump = await page.evaluate(`${R}.querySelector('.dump') && ${R}.querySelector('.dump').value`);
-  ok(dump && dump.includes('X Focus 2.') && dump.includes('== tab strip and its parents') && dump.includes('role=tablist') && dump.split('\n').length > 20, 'page details report built (' + (dump || '').split('\n').length + ' lines)');
+  ok(dump && dump.includes('X Focus 2.') && dump.includes('== tab strip and its parents') && dump.includes('role=tablist') && dump.includes('== posts on screen') && dump.includes('== live bar candidates') && dump.split('\n').length > 20, 'page details report built (' + (dump || '').split('\n').length + ' lines)');
   await slide(page, 40);
   await clickBtn(page, '10 min');
   await page.evaluate(`${R}.querySelector('#xf-hideposts').click()`);
